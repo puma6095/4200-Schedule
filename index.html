@@ -496,7 +496,7 @@ const COMP_WINDOWS_BY_YEAR = {
   }
 };
 let COMP_WINDOWS = COMP_WINDOWS_BY_YEAR[ROC_YEAR] || {};
-const BUILD  = '2026-12-15b';  // 版本標記：管理頁可看到，回報問題時請附上
+const BUILD  = '2026-12-15c';  // 版本標記：管理頁可看到，回報問題時請附上
 const XLFONT = 'Microsoft JhengHei';
 const MAX_EVENTS  = 12;  // 本月重要活動可輸入的行數上限
 const MIN_ON_DUTY = 8;   // 平日在班人數低於此值即標紅提醒
@@ -933,15 +933,24 @@ function fixOptions(d, mi, li){
   }
   return MEETING_SHIFTS.map(x => ({am:x.am, pm:x.pm, desc:x.desc}));
 }
-/* 教學部部務會議：提醒當天有會，儘量不要排休（不限定時段） */
-const DUTY_KEY = '教學部部務會議';
+/* 全體需出席的會議：活動事項出現這些會議時，在該日標示提醒，並提醒儘量不要排休（不限定時段）
+   name：提醒視窗顯示的會議名稱；label：日期下方的標籤文字；re：比對活動事項的規則 */
+const DUTY_MEETINGS = [
+  {name:'教學部部務會議',           label:'部務會議',     re:/教學部部務會議/},
+  {name:'品管教學科部助理聯合會議', label:'助理聯合會議', re:/(品管教學|教學品管)科部助理聯合會議/}
+];
+/* { 日: [{name, label, t}] }；t 為活動事項中註明的時間（例：下午2點），未註明為空字串 */
 function dutyMeetings(){
   const out = {};
   (data.events||[]).forEach(e=>{
-    if(e.indexOf(DUTY_KEY) < 0) return;
+    const k = DUTY_MEETINGS.find(x => x.re.test(e));
+    if(!k) return;
     const t = (e.match(/(上午|下午|中午)\s*\d{1,2}\s*[點:：]?\s*\d{0,2}分?/) || [])[0] || '';
     const re = /(\d{1,2})\/(\d{1,2})/g; let m;
-    while((m = re.exec(e))) if(+m[1] === month) out[+m[2]] = t;
+    while((m = re.exec(e))) if(+m[1] === month){
+      const list = out[+m[2]] = out[+m[2]] || [];
+      if(!list.some(x => x.name === k.name)) list.push({name:k.name, label:k.label, t});
+    }
   });
   return out;
 }
@@ -1161,7 +1170,7 @@ function dayLabelHTML(d){
   return `<div class="daylabel"><b>${month}/${d}</b><span>週${WD[wdOf(month,d)]}</span>`
        + (h ? `<em>${h}</em>` : '')
        + (mt ? `<em class="mt">${mi[d]}<br>12:30</em>` : '')
-       + ((d in dm) ? `<em class="dm">部務會議${dm[d] ? '<br>'+dm[d] : ''}</em>` : '')
+       + (dm[d] || []).map(x => `<em class="dm">${x.label}${x.t ? '<br>'+x.t : ''}</em>`).join('')
        + (dinnerDays().includes(d) ? `<em class="dn">晚宴／餐會<br>兩段班<br>8-12、5-9<br>或 1-5、5-9</em>` : '')
        + (cp.length ? `<em class="cp">可挪補休<br>${cp.map(x=>x.m+'/'+x.d).join('、')}</em>` : '')
        + (lc ? `<em class="lec">協助演講<br>${clockText(lectureTimeFor(d))}</em>` : '')
@@ -2393,18 +2402,19 @@ async function init(){
       if(r.act !== 'send'){ if(r.changed) queueSaveMine(); return; }   // 未全部改班不得送出
     }
 
-    // 部務會議日排休提醒
+    // 部務會議／助理聯合會議日排休提醒
     const dm = dutyMeetings();
     const dutyBad = Object.keys(dm).map(Number)
       .filter(d => !holidayOf(month,d) && isDayOff(s[d] || {am:'',pm:''}));
     if(dutyBad.length){
       const rows = dutyBad.map(d=>{
         const c = s[d] || {am:'',pm:''};
-        return `<li style="margin-bottom:6px"><b>${month}/${d}（週${WD[wdOf(month,d)]}）${dm[d] ? '　'+dm[d] : ''}</b><br>
+        return `<li style="margin-bottom:6px"><b>${month}/${d}（週${WD[wdOf(month,d)]}）</b>
+          ${dm[d].map(x => `【${x.name}】${x.t ? x.t : ''}`).join('、')}<br>
           <span class="hint">目前填寫：${dayText(c)}</span></li>`;
       }).join('');
-      const go = await confirmBox('📣 部務會議日提醒',
-        `<p>下列日期有「${DUTY_KEY}」，你目前排的是休假。全體同仁應儘可能出席，
+      const go = await confirmBox('📣 會議日提醒',
+        `<p>下列日期有需全體出席的會議，你目前排的是休假。全體同仁應儘可能出席，
            若非必要請避免於這幾天排休。</p>
          <ul style="margin:12px 0 0 18px">${rows}</ul>`,
         '確認要排休', '返回修改');

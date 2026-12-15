@@ -278,6 +278,8 @@ table.status td:last-child{text-align:right}
       <div class="emoji" style="font-size:13px;font-weight:700;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.35);padding:8px 16px;border-radius:999px;backdrop-filter:blur(4px);white-space:nowrap">奇美醫院 · 教學部</div>
     </div>
 
+    <div id="planNotice"></div>
+
     <div class="card tonal" id="eventBox">
       <div class="card-title">📌 本月重要活動</div>
       <div id="eventList" class="hint">（本月尚未輸入活動事項）</div>
@@ -368,7 +370,7 @@ table.status td:last-child{text-align:right}
         <div class="card-title">📤 匯出 Excel <span class="sticker pink">格式與原班表相同</span></div>
         <div class="row">
           <button class="btn btn-filled" id="btnExpMonth">匯出本月（<span id="expMonthLabel"></span>）</button>
-          <button class="btn btn-tonal" id="btnExpYear">匯出全年 12 個月</button>
+          <button class="btn btn-tonal" id="btnExpYear">匯出 <span id="expYearLabel"></span> 年全年 12 個月</button>
         </div>
         <p class="hint" style="margin-top:10px">匯出內容含原表的標題列、活動事項、色碼標示、AM／PM 合併儲存格與凍結窗格，可直接列印或再編修。</p>
       </div>
@@ -405,7 +407,7 @@ table.status td:last-child{text-align:right}
         <textarea class="ta" id="taRoster" style="min-height:220px"></textarea>
         <div class="row" style="margin-top:10px">
           <button class="btn btn-filled btn-sm" id="btnSaveRoster">儲存名單</button>
-          <span class="hint">名單為全年共用，修改後所有月份同步。</span>
+          <span class="hint">名單依年度保存，修改後該年度所有月份同步；新年度尚未儲存名單時，沿用前一年度名單。</span>
         </div>
       </div>
 
@@ -437,7 +439,9 @@ table.status td:last-child{text-align:right}
 /* ═══════════════════════════════════════════════════════════
    奇美醫院教學部 · 每月排班系統
    ── 可自行調整的設定 ──────────────────────────────────── */
-const ROC_YEAR   = 115;          // 民國年
+const YEARS      = [115, 116];   // 可排班的民國年（新年度：在這裡加一年，並補上下方該年的國定假日）
+let   ROC_YEAR   = 115;          // 目前畫面上的民國年（隨右上角「月份」切換）
+const PLAN_WEEK  = 3;            // 每月第幾週起開放排「下個月」班表：開啟網頁時預設帶到下個月
 const ADMIN_PIN  = '57435';       // 管理密碼（請自行修改）
 const DEFAULT_ROSTER = [
   ['810211','劉　雯'],['800740','高瑞穗'],['861203','林汶秀'],['880146','黃淑芬'],
@@ -451,16 +455,33 @@ const PM_OPTS = ["1-5","12'-5","12'-4'","1-4","1-4'","1-3","1-2'","off","年假"
 /* 第三段班：少數同仁才需要，由本人在逐日班表點「＋三段」自行加上；1–11 點一律視為晚上（5-9 ＝ 17:00–21:00） */
 const EX_OPTS = ["5-9","5-8","5-7","6-9","6-8","6-7","7-9"];
 const STD = {am:'8-12', pm:'1-5'};
-/* 國定假日／補假（key = 月-日）：日期異動時改這裡即可 */
-const HOLIDAYS = {
-  '10-9':'雙十節補休', '10-10':'雙十節',
-  '10-25':'光復節',   '10-26':'光復節補休',
-  '12-25':'行憲紀念日'
+/* 國定假日／補假（依年度；key = 月-日）：依行政院人事行政總處核定之政府行政機關辦公日曆表，日期異動時改這裡即可
+   115 年 1–9 月已由舊 Excel 匯入，這裡只列 10 月以後。 */
+const HOLIDAYS_BY_YEAR = {
+  115: {
+    '10-9':'雙十節補休', '10-10':'雙十節',
+    '10-25':'光復節',   '10-26':'光復節補休',
+    '12-25':'行憲紀念日'
+  },
+  116: {   // 116 年（2027）：全年放假 121 日、無補班日
+    '1-1':'元旦',
+    '2-4':'小年夜', '2-5':'除夕', '2-6':'春節', '2-7':'春節', '2-8':'春節',
+    '2-9':'春節補假', '2-10':'春節補假',
+    '2-28':'和平紀念日', '3-1':'和平紀念日補假',
+    '4-4':'兒童節', '4-5':'清明節', '4-6':'兒童節補假',
+    '4-30':'勞動節補假', '5-1':'勞動節',
+    '6-9':'端午節', '9-15':'中秋節', '9-28':'教師節',
+    '10-10':'國慶日', '10-11':'國慶日補假', '10-25':'光復節',
+    '12-24':'行憲紀念日補假', '12-25':'行憲紀念日',
+    '12-31':'元旦補假'      // 117/1/1 適逢週六，於前一上班日補假
+  }
 };
+let HOLIDAYS = HOLIDAYS_BY_YEAR[ROC_YEAR] || {};
 /* 週末出勤挪移補休週間（key = 月-日，值 = [起, 迄]，皆為 月-日；跨年請寫 民國年-月-日，例：'116-1-1'）
    院方公告的指定出勤日與挪移週間：列在這裡的日期會顯示於班表的提醒卡，
    並以此週間取代系統自動推算的範圍。 */
-const COMP_WINDOWS = {
+const COMP_WINDOWS_BY_YEAR = {
+  115: {
   '11-7': ['10-26','11-20'],   // 週六：四週內
   '11-14':['10-26','11-20'],   // 週六：四週內
   '11-15':['11-9', '11-20'],   // 週日：二週內
@@ -469,8 +490,13 @@ const COMP_WINDOWS = {
   '11-29':['11-23','12-4'],    // 週日：二週內
   '12-19':['11-23','12-18'],   // 週六：四週內
   '12-20':['12-21','116-1-1']  // 週日：二週內（跨年）
+  },
+  116: {
+    // 院方公告後依格式填入，例：'1-9': ['12-21','1-15'] 或跨年 ['115-12-21','1-15']
+  }
 };
-const BUILD  = '2026-12-15a';  // 版本標記：管理頁可看到，回報問題時請附上
+let COMP_WINDOWS = COMP_WINDOWS_BY_YEAR[ROC_YEAR] || {};
+const BUILD  = '2026-12-15b';  // 版本標記：管理頁可看到，回報問題時請附上
 const XLFONT = 'Microsoft JhengHei';
 const MAX_EVENTS  = 12;  // 本月重要活動可輸入的行數上限
 const MIN_ON_DUTY = 8;   // 平日在班人數低於此值即標紅提醒
@@ -488,7 +514,7 @@ const daysIn = m => new Date(ROC_YEAR+1911, m, 0).getDate();
 const wdOf = (m,d) => new Date(ROC_YEAR+1911, m-1, d).getDay();
 const isWknd = (m,d) => [0,6].includes(wdOf(m,d));
 const holidayOf = (m,d) => HOLIDAYS[m+'-'+d] || '';
-const HOLIDAY_NAMES = new Set([...Object.values(HOLIDAYS), '元旦', '春節', '除夕']);
+const HOLIDAY_NAMES = new Set([...Object.values(HOLIDAYS_BY_YEAR).flatMap(h => Object.values(h)), '元旦', '春節', '除夕']);
 const isHoliday = v => HOLIDAY_NAMES.has(v);
 /* 該日的預設班別 */
 function defaultOf(m,d){
@@ -639,8 +665,32 @@ async function sset(key, val){
   }
 }
 
-const mKey = m => `sched${ROC_YEAR}:${String(m).padStart(2,'0')}`;
-const RKEY = `roster${ROC_YEAR}`;
+const mKey = (m, y = ROC_YEAR) => `sched${y}:${String(m).padStart(2,'0')}`;
+const rKey = y => `roster${y}`;
+/* 切換年度：所有依年度變動的設定一併切換 */
+function setYear(y){
+  ROC_YEAR = y;
+  AD_YEAR  = y + 1911;
+  HOLIDAYS = HOLIDAYS_BY_YEAR[y] || {};
+  COMP_WINDOWS = COMP_WINDOWS_BY_YEAR[y] || {};
+}
+/* 每月第 PLAN_WEEK 週（以週一起算，含 1 日的那週為第一週）的週一 */
+function planStart(y, m){
+  const first = new Date(y, m-1, 1), w = first.getDay();
+  const mon = new Date(first); mon.setDate(1 - (w === 0 ? 6 : w - 1));
+  mon.setDate(mon.getDate() + 7 * (PLAN_WEEK - 1));
+  return mon;
+}
+/* 今天應該排哪個月：第三週起 → 下個月；其餘 → 本月（限 YEARS 範圍內） */
+function planTarget(today = new Date()){
+  let y = today.getFullYear() - 1911, m = today.getMonth() + 1;
+  const t0 = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  if(t0 >= planStart(today.getFullYear(), m)){ m++; if(m > 12){ m = 1; y++; } }
+  if(y < YEARS[0]) return {y: YEARS[0], m: 1};
+  if(y > YEARS[YEARS.length-1]) return {y: YEARS[YEARS.length-1], m: 12};
+  return {y, m};
+}
+const ymText = (y, m) => `${y}年${m}月`;
 
 /* ── 狀態 ── */
 let roster = DEFAULT_ROSTER.map(([id,name])=>({id,name}));
@@ -658,12 +708,16 @@ function cell(d){ const s=mine(); if(!s[d]) s[d]={am:'',pm:''};
   return s[d]; }
 
 /* ── 讀取 ── */
+/* 名單依年度保存；新年度尚未儲存過名單時，沿用前一年度的名單 */
 async function loadRoster(){
-  const r = await sget(RKEY);
-  if(Array.isArray(r) && r.length) roster = r;
+  for(const y of YEARS.filter(y => y <= ROC_YEAR).reverse()){
+    const r = await sget(rKey(y));
+    if(Array.isArray(r) && r.length){ roster = r; return; }
+  }
+  roster = DEFAULT_ROSTER.map(([id,name])=>({id,name}));
 }
 function seedOf(m){
-  const s = SEED[String(m)];
+  const s = ROC_YEAR === 115 ? SEED[String(m)] : null;   // 舊 Excel 僅有 115 年
   if(!s) return null;
   const c = JSON.parse(JSON.stringify(s));
   normalizeWeekends(c, m);      // 原 Excel 週末下午為空白，補成 off
@@ -718,7 +772,7 @@ async function loadMonth(m){
 let saveTimer=null;
 function queueSaveMine(){
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(saveMine, 1200);
+  saveTimer = setTimeout(()=>{ saveTimer = null; saveMine(); }, 1200);
 }
 /* 存檔排隊：同一時間只跑一次，後來的呼叫排在它後面。
    舊版在有存檔進行中時直接回傳 false，導致「自動暫存還沒跑完就按暫存」
@@ -916,7 +970,7 @@ function isDayOff(c){
    ※ 窗期可跨月，系統會一併檢查前後月份的班表。
    ※ 院方另有公告的週間寫在 COMP_WINDOWS，以公告為準。
 ─────────────────────────────────────────────────────── */
-const AD_YEAR = ROC_YEAR + 1911;
+let AD_YEAR = ROC_YEAR + 1911;
 const dateOf = (m,d) => new Date(AD_YEAR, m-1, d);
 function weekMonday(dt){
   const x = new Date(dt), w = x.getDay();
@@ -1263,7 +1317,7 @@ function markProgress(){
   const pct = Math.round(f/n*100);
   $('#bar').style.width = pct+'%';
   const nm = roster.find(r=>r.id===me);
-  $('#heroTitle').textContent = me ? `${nm?nm.name:''}，${month} 月班表已完成 ${pct}%` : '請先在右上角選擇姓名 👆';
+  $('#heroTitle').textContent = me ? `${nm?nm.name:''}，${ymText(ROC_YEAR, month)}班表已完成 ${pct}%` : '請先在右上角選擇姓名 👆';
   const submitted = data.done[me], saved = (data.saved||{})[me];
   let sub;
   if(!me) sub = '選好姓名與月份後，就可以開始排班囉';
@@ -1378,7 +1432,8 @@ function shiftEventMonth(txt, from, to){
 function renderAdmin(){
   $('#taEvents').value = data.events.join('\n');
   $('#taRoster').value = roster.map(r=>`${r.id},${r.name}`).join('\n');
-  $('#expMonthLabel').textContent = `${month} 月`;
+  $('#expMonthLabel').textContent = ymText(ROC_YEAR, month);
+  $('#expYearLabel').textContent = ROC_YEAR;
   $('#modeLabel').textContent = MODE_LABEL[MODE];
   $('#buildLabel').textContent = BUILD;
   $('#srcLabel').textContent =
@@ -2112,6 +2167,36 @@ function switchView(v){
   if(v==='admin' && isAdmin) renderAdmin();
 }
 
+/* ── 排班時程提醒：每月第三週起排下個月班表 ── */
+function renderPlanNotice(){
+  const el = $('#planNotice'); if(!el) return;
+  const now = new Date(), t = planTarget(now);
+  const curY = now.getFullYear() - 1911, curM = now.getMonth() + 1;
+  const planning = t.y !== curY || t.m !== curM;               // 已進入第三週
+  if(!planning){ el.innerHTML = ''; return; }
+  const viewing = ROC_YEAR === t.y && month === t.m;
+  const st = planStart(now.getFullYear(), curM);
+  el.innerHTML = `<div class="card tonal" style="border:1px solid var(--md-primary);display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+    <div style="flex:1;min-width:220px">
+      <div class="card-title" style="margin-bottom:4px">🗓 現在請排 <b>${ymText(t.y, t.m)}</b> 班表</div>
+      <span class="hint">每月第三週（本月自 ${st.getMonth()+1}/${st.getDate()} 起）開始排下個月班表，排好後請按右下角「✅ 送出班表」。</span>
+    </div>
+    ${viewing ? '<span class="sticker green">目前顯示的就是這個月</span>'
+      : `<button class="btn btn-filled btn-sm" id="btnGoPlan">切換到 ${ymText(t.y, t.m)}</button>`}
+  </div>`;
+  const b = el.querySelector('#btnGoPlan');
+  if(b) b.onclick = ()=> goMonth(t.y, t.m);
+}
+async function goMonth(y, m){
+  // 先把尚未送出的自動暫存寫回原月份，再切換，避免寫到別的月份／年度
+  if(saveTimer){ clearTimeout(saveTimer); saveTimer = null; await saveMine(); }
+  else await saveChain;
+  setYear(y); month = m;
+  $('#selMonth').value = y + '-' + m;
+  await loadRoster(); fillRosterSelect();
+  await refreshAll();
+}
+
 /* ── 初始化 ── */
 function renderOffBar(){
   const el = $('#offBar'); if(!el) return;
@@ -2126,7 +2211,8 @@ function renderOffBar(){
 }
 function renderMonth(){
   renderOffBar();
-  $('#mineMonthLabel').textContent = `${month} 月`;
+  $('#mineMonthLabel').textContent = ymText(ROC_YEAR, month);
+  renderPlanNotice();
   refreshCompPending();
   renderEvents(); renderDays(); markProgress(); renderCompBox();
   if(!$('#view-all').classList.contains('hide')) renderGrid();
@@ -2201,10 +2287,14 @@ async function testRemote(){
 }
 async function init(){
   const ms = $('#selMonth');
-  ms.innerHTML = Array.from({length:12},(_,i)=>`<option value="${i+1}"${i+1===month?' selected':''}>${i+1} 月</option>`).join('');
+  const t0 = planTarget();                 // 第三週起預設帶到下個月（可跨年）
+  setYear(t0.y); month = t0.m;
+  ms.innerHTML = YEARS.map(y => `<optgroup label="${y} 年">` +
+    Array.from({length:12},(_,i)=>`<option value="${y}-${i+1}"${y===ROC_YEAR && i+1===month?' selected':''}>${ymText(y, i+1)}</option>`).join('') +
+    '</optgroup>').join('');
   paintModeChip();
 
-  ms.onchange = async e => { month = +e.target.value; await refreshAll(); };
+  ms.onchange = async e => { const [y, m] = e.target.value.split('-').map(Number); await goMonth(y, m); };
   $('#selMe').onchange = async e => { me = e.target.value; renderDays(); markProgress(); switchViewKeep(); };
   $$('.tab').forEach(t=>t.onclick = ()=>switchView(t.dataset.view));
 
@@ -2343,7 +2433,11 @@ async function init(){
   $('#pinInput').onkeydown = e => { if(e.key==='Enter') $('#btnPin').click(); };
   $('#btnCopyEvents').onclick = async ()=>{
     const pm = month===1 ? 12 : month-1;
-    const prev = (await sget(mKey(pm))) || seedOf(pm);
+    let prev;
+    if(month === 1){                                           // 1 月：從前一年度 12 月複製
+      const py = ROC_YEAR - 1;
+      prev = YEARS.includes(py) ? ((await sget(mKey(12, py))) || (py === 115 ? SEED['12'] : null)) : null;
+    } else prev = (await sget(mKey(pm))) || seedOf(pm);
     const ev = (prev && prev.events) || [];
     if(!ev.length) return toast(`${pm} 月沒有活動事項可複製`);
     const cur = $('#taEvents').value.split('\n').map(x=>x.trim()).filter(Boolean);
@@ -2364,7 +2458,7 @@ async function init(){
       const [id,...rest] = l.split(/[,，\t]/); return {id:(id||'').trim(), name:rest.join('').trim()};
     }).filter(r=>r.id && r.name);
     if(!rs.length) return toast('名單格式有誤');
-    roster = rs; await sset(RKEY, roster); fillRosterSelect(); renderAdmin(); toast('人員名單已儲存'); };
+    roster = rs; await sset(rKey(ROC_YEAR), roster); fillRosterSelect(); renderAdmin(); toast('人員名單已儲存'); };
   $('#btnHoliday').onclick = async ()=>{
     const fresh = await readMonthSafe(month);
     if(fresh === undefined) return toast(READ_FAIL_MSG);
@@ -2417,7 +2511,7 @@ async function init(){
     const f = e.target.files[0]; if(!f) return;
     try{
       const j = JSON.parse(await f.text());
-      if(j.roster){ roster = j.roster; await sset(RKEY, roster); fillRosterSelect(); }
+      if(j.roster){ roster = j.roster; await sset(rKey(ROC_YEAR), roster); fillRosterSelect(); }
       for(const [m,d] of Object.entries(j.months||{})) await sset(mKey(+m), d);
       await refreshAll(); toast('✅ 備份已還原');
     }catch(err){ toast('檔案格式有誤'); }

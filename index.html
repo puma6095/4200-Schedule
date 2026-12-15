@@ -148,6 +148,7 @@ body::before{content:'';position:fixed;inset:0;pointer-events:none;z-index:0;bac
 .nw{white-space:nowrap}
 .evline{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:14px;row-gap:2px}
 .evline .dn-note{font-size:12.5px;background:#FBE9EF;border-radius:var(--shape-full);padding:1px 10px}
+.evline .dn-note.att{color:#1B5E3F;background:#DDF3E8}
 @media (max-width:600px){.evline .dn-note{white-space:normal;border-radius:10px;margin-left:14px}}
 .dayrow.weekend .daylabel span{color:var(--md-error)}
 .slot{display:flex;align-items:center;gap:6px;min-width:0}
@@ -496,7 +497,7 @@ const COMP_WINDOWS_BY_YEAR = {
   }
 };
 let COMP_WINDOWS = COMP_WINDOWS_BY_YEAR[ROC_YEAR] || {};
-const BUILD  = '2026-12-15c';  // 版本標記：管理頁可看到，回報問題時請附上
+const BUILD  = '2026-12-15d';  // 版本標記：管理頁可看到，回報問題時請附上
 const XLFONT = 'Microsoft JhengHei';
 const MAX_EVENTS  = 12;  // 本月重要活動可輸入的行數上限
 const MIN_ON_DUTY = 8;   // 平日在班人數低於此值即標紅提醒
@@ -933,12 +934,15 @@ function fixOptions(d, mi, li){
   }
   return MEETING_SHIFTS.map(x => ({am:x.am, pm:x.pm, desc:x.desc}));
 }
-/* 全體需出席的會議：活動事項出現這些會議時，在該日標示提醒，並提醒儘量不要排休（不限定時段）
-   name：提醒視窗顯示的會議名稱；label：日期下方的標籤文字；re：比對活動事項的規則 */
+/* 需全體出席的會議（僅部務會議與科部助理會議）：活動事項出現這些會議時，在該日標示「全體出席」，
+   並於送出時提醒儘量不要排休（不限定時段）
+   name：提醒視窗顯示的會議名稱；label：日期下方的標籤文字（null＝沿用 12:30 午間會議標籤）；re：比對活動事項的規則 */
 const DUTY_MEETINGS = [
   {name:'教學部部務會議',           label:'部務會議',     re:/教學部部務會議/},
-  {name:'品管教學科部助理聯合會議', label:'助理聯合會議', re:/(品管教學|教學品管)科部助理聯合會議/}
+  {name:'品管教學科部助理聯合會議', label:'助理聯合會議', re:/(品管教學|教學品管)科部助理聯合會議/},
+  {name:'教學品管科部助理會議',     label:null,           re:MEETING_RE}   // 12:30 午間會議，另需改班
 ];
+const isDutyEvent = e => DUTY_MEETINGS.some(x => x.re.test(e));
 /* { 日: [{name, label, t}] }；t 為活動事項中註明的時間（例：下午2點），未註明為空字串 */
 function dutyMeetings(){
   const out = {};
@@ -1169,8 +1173,8 @@ function dayLabelHTML(d){
   const lc = (()=>{ const r = assignedToMe(d); return r && r.kind === 'lecture'; })();
   return `<div class="daylabel"><b>${month}/${d}</b><span>週${WD[wdOf(month,d)]}</span>`
        + (h ? `<em>${h}</em>` : '')
-       + (mt ? `<em class="mt">${mi[d]}<br>12:30</em>` : '')
-       + (dm[d] || []).map(x => `<em class="dm">${x.label}${x.t ? '<br>'+x.t : ''}</em>`).join('')
+       + (mt ? `<em class="mt">${mi[d]}<br>12:30${(dm[d]||[]).some(x => !x.label) ? '<br>全體出席' : ''}</em>` : '')
+       + (dm[d] || []).filter(x => x.label).map(x => `<em class="dm">${x.label}${x.t ? '<br>'+x.t : ''}<br>全體出席</em>`).join('')
        + (dinnerDays().includes(d) ? `<em class="dn">晚宴／餐會<br>兩段班<br>8-12、5-9<br>或 1-5、5-9</em>` : '')
        + (cp.length ? `<em class="cp">可挪補休<br>${cp.map(x=>x.m+'/'+x.d).join('、')}</em>` : '')
        + (lc ? `<em class="lec">協助演講<br>${clockText(lectureTimeFor(d))}</em>` : '')
@@ -1338,7 +1342,8 @@ function markProgress(){
 function renderEvents(){
   $('#eventList').innerHTML = data.events.length
     ? data.events.map(e=>`<div class="evline"><span>・${e}</span>${isDinnerEvent(e) && e.indexOf('兩段班') < 0
-        ? `<span class="dn-note">${TWO_SEG_NOTE}</span>` : ''}</div>`).join('')
+        ? `<span class="dn-note">${TWO_SEG_NOTE}</span>` : ''}${isDutyEvent(e)
+        ? '<span class="dn-note att">全體同仁需出席，請勿排休</span>' : ''}</div>`).join('')
     : '<span class="hint">（本月尚未輸入活動事項）</span>';
 }
 

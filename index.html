@@ -148,7 +148,10 @@ body::before{content:'';position:fixed;inset:0;pointer-events:none;z-index:0;bac
 .nw{white-space:nowrap}
 .evline{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:14px;row-gap:2px}
 .evline .dn-note{font-size:12.5px;background:#FBE9EF;border-radius:var(--shape-full);padding:1px 10px}
-.evline .dn-note.att{color:#1B5E3F;background:#DDF3E8}
+/* 12:30 午間會議：活動下方提醒改班 */
+.evline .ev-br{flex-basis:100%;height:0}
+.evline .ev-sub{margin:2px 0 4px 14px;font-size:12.5px;font-weight:600;color:#1F3F8F;
+  background:#EAF0FF;border-radius:10px;padding:3px 10px}
 @media (max-width:600px){.evline .dn-note{white-space:normal;border-radius:10px;margin-left:14px}}
 .dayrow.weekend .daylabel span{color:var(--md-error)}
 .slot{display:flex;align-items:center;gap:6px;min-width:0}
@@ -497,7 +500,7 @@ const COMP_WINDOWS_BY_YEAR = {
   }
 };
 let COMP_WINDOWS = COMP_WINDOWS_BY_YEAR[ROC_YEAR] || {};
-const BUILD  = '2026-12-15d';  // 版本標記：管理頁可看到，回報問題時請附上
+const BUILD  = '2026-12-15e';  // 版本標記：管理頁可看到，回報問題時請附上
 const XLFONT = 'Microsoft JhengHei';
 const MAX_EVENTS  = 12;  // 本月重要活動可輸入的行數上限
 const MIN_ON_DUTY = 8;   // 平日在班人數低於此值即標紅提醒
@@ -852,7 +855,9 @@ function renderDays(){
   renderStats(); renderCompBox(); renderLecBox();
 }
 /* 從本月活動事項中找出「教學品管科部助理會議」的日期（12:30 開會） */
-const MEETING_RE  = /(教學品管|品管教學)科部助理會議/;
+/* 科部助理會議：「教學品管…」表示當月由教學部主辦、「品管教學…」由品管部主辦，實為同一會議；
+   「科部助理聯合會議」等寫法也視為同一會議（年終餐會等「餐會」不算） */
+const MEETING_RE  = /(教學品管|品管教學)?科部助理[^【】\s]{0,4}?會議/;
 /* 午間 12:30 開會：品管會議，或活動事項中寫有 12:30 的平日活動 */
 const NOON_RE = /12\s*[:：]\s*30|12\s*點\s*(半|30)/;
 function eventDays(e){
@@ -861,7 +866,7 @@ function eventDays(e){
   return out;
 }
 const isWorkday = d => !isWknd(month,d) && !holidayOf(month,d);
-/* { 日: '教學品管會議' | '午間會議' } */
+/* { 日: '科部助理會議' | '午間會議' } */
 function meetingInfo(){
   const out = {};
   (data.events||[]).forEach(e=>{
@@ -869,12 +874,14 @@ function meetingInfo(){
     if(!named && !NOON_RE.test(e)) return;
     eventDays(e).forEach(d=>{
       if(!isWorkday(d)) return;
-      if(named || !out[d]) out[d] = named ? '教學品管會議' : '午間會議';
+      if(named || !out[d]) out[d] = named ? '科部助理會議' : '午間會議';
     });
   });
   return out;
 }
 function meetingDays(){ return Object.keys(meetingInfo()).map(Number); }
+/* 此則活動是否為本月平日的 12:30 會議（需延後上班或提早下班） */
+const isNoonEvent = e => (MEETING_RE.test(e) || NOON_RE.test(e)) && eventDays(e).some(isWorkday);
 /* 平日早晨全院演講（7:00／7:30）：活動事項中含「演講」並註明 7 點的時間；
    只寫「全院演講」未註明時間者，以 7:30 計 */
 function lectureTimeOf(e){
@@ -939,10 +946,8 @@ function fixOptions(d, mi, li){
    name：提醒視窗顯示的會議名稱；label：日期下方的標籤文字（null＝沿用 12:30 午間會議標籤）；re：比對活動事項的規則 */
 const DUTY_MEETINGS = [
   {name:'教學部部務會議',           label:'部務會議',     re:/教學部部務會議/},
-  {name:'品管教學科部助理聯合會議', label:'助理聯合會議', re:/(品管教學|教學品管)科部助理聯合會議/},
-  {name:'教學品管科部助理會議',     label:null,           re:MEETING_RE}   // 12:30 午間會議，另需改班
+  {name:'科部助理會議',             label:null,           re:MEETING_RE}   // 12:30 午間會議（含聯合會議），另需改班
 ];
-const isDutyEvent = e => DUTY_MEETINGS.some(x => x.re.test(e));
 /* { 日: [{name, label, t}] }；t 為活動事項中註明的時間（例：下午2點），未註明為空字串 */
 function dutyMeetings(){
   const out = {};
@@ -1342,8 +1347,8 @@ function markProgress(){
 function renderEvents(){
   $('#eventList').innerHTML = data.events.length
     ? data.events.map(e=>`<div class="evline"><span>・${e}</span>${isDinnerEvent(e) && e.indexOf('兩段班') < 0
-        ? `<span class="dn-note">${TWO_SEG_NOTE}</span>` : ''}${isDutyEvent(e)
-        ? '<span class="dn-note att">全體同仁需出席，請勿排休</span>' : ''}</div>`).join('')
+        ? `<span class="dn-note">${TWO_SEG_NOTE}</span>` : ''}${isNoonEvent(e)
+        ? `<span class="ev-br"></span><span class="ev-sub">⏰ 12:30 開會佔用午休，請記得排${MEETING_SHIFTS.map(x => `「${x.desc}」${x.am}、${x.pm}`).join(' 或 ')}</span>` : ''}</div>`).join('')
     : '<span class="hint">（本月尚未輸入活動事項）</span>';
 }
 

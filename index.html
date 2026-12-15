@@ -95,6 +95,12 @@ body::before{content:'';position:fixed;inset:0;pointer-events:none;z-index:0;bac
 .daylabel em.cp{background:#E8942A;border-radius:8px;font-size:9px;letter-spacing:-.3px;padding:2px 3px}
 .compcard.lec{background:#F3EEFA;border-color:#C9B6E4}
 .compcard.lec h4{color:#4A3070}
+.compcard.ot{background:#EAF4FF;border-color:#A9C8EE}
+.compcard.ot h4{color:#14457A}
+.otpick{display:flex;gap:6px}
+.otpick .btn.on{background:var(--md-primary);color:#fff}
+.daylabel em.ot{background:#2F6DB5;border-radius:8px;font-size:9px;letter-spacing:-.3px;padding:2px 3px}
+.daylabel em.ot.no{background:#C0392B}
 .daylabel em.lec{background:#6B4EA0;border-radius:8px;font-size:9px;letter-spacing:-.3px;padding:2px 3px}
 .dayrow.lecday{background:#F6F2FC;box-shadow:inset 3px 0 0 #6B4EA0}
 .compcard{background:#FFF4E2;border:1px solid #F0C98A;border-radius:var(--shape-lg);padding:18px 20px;margin-bottom:16px}
@@ -295,6 +301,8 @@ table.status td:last-child{text-align:right}
 
     <div id="lecBox"></div>
 
+    <div id="otBox"></div>
+
     <div class="card tonal">
       <div class="card-title">📋 假日出勤安排 <span class="sticker">主責人使用</span></div>
       <div class="row">
@@ -354,6 +362,7 @@ table.status td:last-child{text-align:right}
     </div>
 
     <div class="card" id="lecAudit"></div>
+    <div class="card" id="otAudit"></div>
     <div class="card" id="compAudit"></div>
     <div class="card" id="leaveBox"></div>
   </section>
@@ -455,7 +464,7 @@ const DEFAULT_ROSTER = [
   ['B50636','陳蓁園'],['B508H4','黃貞琳']
 ];
 const AM_OPTS = ["8-12","8'-12","7-12","7'-12","7-11","8-11","8-2","off","年假","事假","病假","公假","補休","婚假","產假","喪假","公出","進修"];
-const PM_OPTS = ["1-5","12'-5","12'-4'","1-4","1-4'","1-3","1-2'","off","年假","事假","病假","公假","補休","婚假","產假","喪假","公出","進修"];
+const PM_OPTS = ["1-5","12'-5","12'-4'","1-4","1-4'","1-3","1-2'","5-9","off","年假","事假","病假","公假","補休","婚假","產假","喪假","公出","進修"];
 /* 第三段班：少數同仁才需要，由本人在逐日班表點「＋三段」自行加上；1–11 點一律視為晚上（5-9 ＝ 17:00–21:00） */
 const EX_OPTS = ["5-9","5-8","5-7","6-9","6-8","6-7","7-9"];
 const STD = {am:'8-12', pm:'1-5'};
@@ -500,7 +509,7 @@ const COMP_WINDOWS_BY_YEAR = {
   }
 };
 let COMP_WINDOWS = COMP_WINDOWS_BY_YEAR[ROC_YEAR] || {};
-const BUILD  = '2026-12-15f';  // 版本標記：管理頁可看到，回報問題時請附上
+const BUILD  = '2026-12-16a';  // 版本標記：管理頁可看到，回報問題時請附上
 const XLFONT = 'Microsoft JhengHei';
 const MAX_EVENTS  = 12;  // 本月重要活動可輸入的行數上限
 const MIN_ON_DUTY = 8;   // 平日在班人數低於此值即標紅提醒
@@ -703,7 +712,7 @@ let me     = '';
 let data   = {events:[], shifts:{}, done:{}};   // 當月
 let isAdmin = false;
 
-function blankMonth(){ return {events:[], shifts:{}, done:{}, saved:{}, assign:{}}; }
+function blankMonth(){ return {events:[], shifts:{}, done:{}, saved:{}, assign:{}, otc:{}}; }
 function stamp(){ const n=new Date(); const p=x=>String(x).padStart(2,'0');
   return `${n.getMonth()+1}/${n.getDate()} ${p(n.getHours())}:${p(n.getMinutes())}`; }
 function mine(){ return data.shifts[me] || (data.shifts[me]={}); }
@@ -770,7 +779,7 @@ async function loadMonth(m){
     }
   }
   if(!data) data = blankMonth();
-  if(!data.shifts) data.shifts={}; if(!data.done) data.done={}; if(!data.events) data.events=[]; if(!data.saved) data.saved={}; if(!data.assign) data.assign={};
+  if(!data.shifts) data.shifts={}; if(!data.done) data.done={}; if(!data.events) data.events=[]; if(!data.saved) data.saved={}; if(!data.assign) data.assign={}; if(!data.otc) data.otc={};
 }
 /* 讀後改再寫：只覆寫自己那一份，降低多人同時編輯的互蓋風險 */
 let saveTimer=null;
@@ -801,6 +810,7 @@ async function runSaveMine(){
     data.shifts[me] = data.shifts[me] || {};
     data.saved = data.saved || {}; data.saved[me] = st;
     const patch = {shifts:{[me]: data.shifts[me]}, saved:{[me]: st}};
+    if((data.otc||{})[me]) patch.otc = {[me]: data.otc[me]};
     if(data.done[me]) patch.done = {[me]: data.done[me]};
     return await spatch(mKey(month), patch);
   } catch(e){
@@ -852,7 +862,7 @@ function renderDays(){
   bindRow(box);
   if(dirty) queueSaveMine();
   lastCompSig = compSig();
-  renderStats(); renderCompBox(); renderLecBox();
+  renderStats(); renderCompBox(); renderLecBox(); renderOtBox();
 }
 /* 從本月活動事項中找出「教學品管科部助理會議」的日期（12:30 開會） */
 /* 科部助理會議：「教學品管…」表示當月由教學部主辦、「品管教學…」由品管部主辦，實為同一會議；
@@ -1209,6 +1219,8 @@ function dayLabelHTML(d){
        + (dinnerDays().includes(d) ? `<em class="dn">晚宴／餐會<br>兩段班<br>8-12、5-9<br>或 1-5、5-9</em>` : '')
        + (cp.length ? `<em class="cp">可挪補休<br>${cp.map(x=>x.m+'/'+x.d).join('、')}</em>` : '')
        + (lc ? `<em class="lec">協助演講<br>${clockText(lectureTimeFor(d))}</em>` : '')
+       + (()=>{ const o = otInfo(me, d); if(!o) return '';
+           return `<em class="ot${o.choice ? '' : ' no'}">假日出勤 ${hrsText(o.hrs)}h<br>${o.choice || '選補休／加班費'}</em>`; })()
        + `</div>`;
 }
 /* 第三段：已有值，或本人剛按了「＋三段」（尚未選時段）就顯示 */
@@ -1333,7 +1345,7 @@ function refreshRow(d){
   row.className = `dayrow${lcd?' lecday':(mt?' meeting':(dt?' duty':(cpd?' compday':(wk?' weekend':''))))}${(c.am||c.pm||c.ex)?'':' empty'}${showEx(d)?' hasex':''}`;
   row.innerHTML = rowSlotsHTML(d);
   bindRow(row);
-  renderStats(); markProgress();
+  renderStats(); markProgress(); renderOtBox();
 }
 function renderStats(){
   const n = daysIn(month), s = mine();
@@ -1425,7 +1437,7 @@ function renderGrid(){
   $('#gridTable').innerHTML = h + '</tbody>';
   const done = roster.filter(p=>data.done[p.id]).length;
   $('#allDone').textContent = `已送出 ${done} / ${roster.length} 人`;
-  renderLecAudit(); renderCompAudit(); renderLeave();
+  renderLecAudit(); renderOtAudit(); renderCompAudit(); renderLeave();
 }
 /* 連續日期合併成區間，例：10/5-7 */
 function fmtDays(arr){
@@ -1944,7 +1956,7 @@ function lectureDaysOfMonth(){
 const ASSIGN_MODES = {
   weekend: {
     kind:'weekend', icon:'📋', title:'安排假日出勤',
-    desc:'勾選當天需出勤的同仁，系統會直接寫入他們的班表。滿八小時者，登入後會看到挪移補休提醒。',
+    desc:'勾選當天需出勤的同仁，系統會直接寫入他們的班表。滿八小時者，登入後會看到挪移補休提醒；未滿八小時者，需自行選擇換「補休」或「加班費」。',
     days:()=>weekendDaysOfMonth(), am:'8-12', pm:'1-5',
     noteLab:'活動名稱（選填，會顯示在同仁的提醒卡上）',
     notePh:'例：360°醫學人生系列活動',
@@ -2180,6 +2192,131 @@ function renderLecBox(){
     };
   });
 }
+/* ── 假日出勤未滿八小時：同仁自選「補休」或「加班費」 ─────────
+   主責人以「安排假日出勤」排到週六日、且當天班表合計未滿 8 小時者，
+   不需挪移補休，改由同仁選擇該時數換補休或加班費（存於 data.otc[人事號][日]）。
+──────────────────────────────────────────────────────── */
+const OT_CHOICES = ['補休', '加班費'];
+/* 某人某日是否需選擇；需要時回傳 {d, hrs, choice, r} */
+function otInfo(pid, d){
+  if(!pid) return null;
+  const r = (data.assign || {})[d];
+  if(!r || r.kind !== 'weekend' || !String(r.who || '').split(',').includes(pid)) return null;
+  const c = ((data.shifts || {})[pid] || {})[d];
+  const hrs = dutyHours(c);
+  if(hrs <= 0 || hrs >= FULL_DAY_HOURS - 0.001) return null;      // 沒上班或滿八小時（走挪移補休）不需選
+  const choice = ((data.otc || {})[pid] || {})[d] || '';
+  return {d, hrs, r, choice: OT_CHOICES.includes(choice) ? choice : ''};
+}
+function otDaysOf(pid){
+  const out = [];
+  Object.keys(data.assign || {}).map(Number).sort((a,b)=>a-b).forEach(d=>{
+    const o = otInfo(pid, d); if(o) out.push(o);
+  });
+  return out;
+}
+async function setOtChoice(d, v){
+  data.otc = data.otc || {};
+  data.otc[me] = data.otc[me] || {};
+  data.otc[me][d] = v;
+  setSaving(true);
+  let ok = false;
+  try{ ok = await spatch(mKey(month), {otc:{[me]:{[d]: v}}}); } finally { setSaving(false); }
+  return ok;
+}
+function renderOtBox(){
+  const box = $('#otBox'); if(!box) return;
+  const list = me ? otDaysOf(me) : [];
+  if(!list.length){ box.innerHTML = ''; return; }
+  const pend = list.filter(x => !x.choice).length;
+  const items = list.map(x=>{
+    const c = mine()[x.d] || {};
+    return `<div class="compitem">
+      <div style="min-width:0">
+        <div class="t">${month}/${x.d}（週${WD[wdOf(month,x.d)]}）假日出勤 ${hrsText(x.hrs)} 小時</div>
+        <div class="asgnote">由 ${x.r.by} 安排${x.r.note ? `｜${x.r.note}` : ''}</div>
+        <div class="w">目前班表：${dayText(c)}</div>
+      </div>
+      <div class="st">${x.choice ? `<span class="badge-ok">✓ 已選 ${x.choice}</span>` : '<span class="badge-no">尚未選擇</span>'}
+        <div class="otpick">${OT_CHOICES.map(v => `<button class="btn btn-outlined btn-sm${x.choice === v ? ' on' : ''}" data-otd="${x.d}" data-otv="${v}">${v}</button>`).join('')}</div>
+      </div>
+    </div>`;
+  }).join('');
+  box.innerHTML = `<div class="compcard ot">
+    <h4>💰 假日出勤未滿八小時：請選擇補休或加班費${pend ? `　<span class="badge-no">${pend} 筆待選擇</span>` : ''}</h4>
+    <div class="w" style="font-size:13px;color:#14457A">
+      假日出勤未滿 8 小時者不需挪移補休，請選擇這些時數要換<b>補休</b>或<b>加班費</b>，主管會依你的選擇於醫院排班系統登錄。</div>
+    ${items}</div>`;
+  box.querySelectorAll('button[data-otd]').forEach(b=>{
+    b.onclick = async ()=>{
+      const d = +b.dataset.otd, v = b.dataset.otv;
+      const ok = await setOtChoice(d, v);
+      renderOtBox(); refreshLabel(d);
+      toast(ok ? `${month}/${d} 已選擇「${v}」` : '⚠️ 儲存失敗，請稍後再試');
+    };
+  });
+}
+function refreshLabel(d){
+  const el = $(`#dayList .dayrow[data-d="${d}"] .daylabel`);
+  if(el) el.outerHTML = dayLabelHTML(d);
+}
+/* 送出前：逐日選擇，全部選完才能繼續 */
+function otChoiceBox(list){
+  return new Promise(res=>{
+    const mask = document.createElement('div');
+    mask.className = 'mask';
+    mask.innerHTML = `<div class="modal" style="max-width:480px;max-height:88vh;overflow:auto">
+      <h3>💰 請選擇補休或加班費</h3>
+      <div style="font-size:14px;margin:10px 0 14px">
+        <p>下列假日出勤未滿 8 小時，不需挪移補休，請選擇時數要換<b>補休</b>或<b>加班費</b>：</p>
+        <ul style="margin:12px 0 0 18px">${list.map(x=>`<li style="margin-bottom:12px">
+          <b>${month}/${x.d}（週${WD[wdOf(month,x.d)]}）</b>　${hrsText(x.hrs)} 小時${x.r.note ? `<br><span class="hint">${x.r.note}</span>` : ''}
+          <div class="otpick" style="margin-top:6px">${OT_CHOICES.map(v => `<button class="btn btn-outlined btn-sm" data-d="${x.d}" data-v="${v}">${v}</button>`).join('')}</div>
+        </li>`).join('')}</ul>
+      </div>
+      <div class="row" style="justify-content:flex-end;gap:8px">
+        <button class="btn btn-outlined btn-sm" id="_oE">返回</button>
+        <button class="btn btn-filled btn-sm" id="_oS" disabled style="opacity:.45">選完後繼續送出</button>
+      </div></div>`;
+    document.body.appendChild(mask);
+    const picked = {};
+    const go = mask.querySelector('#_oS');
+    mask.querySelectorAll('button[data-v]').forEach(b=>{
+      b.onclick = ()=>{
+        const d = +b.dataset.d;
+        picked[d] = b.dataset.v;
+        mask.querySelectorAll(`button[data-d="${d}"]`).forEach(x => x.classList.toggle('on', x === b));
+        const all = list.every(x => picked[x.d]);
+        go.disabled = !all; go.style.opacity = all ? '' : '.45';
+      };
+    });
+    const done = v => { mask.remove(); res(v); };
+    go.onclick = ()=> done(picked);
+    mask.querySelector('#_oE').onclick = ()=> done(null);
+  });
+}
+/* 主管用：假日出勤未滿八小時的選擇一覽（可直接到醫院排班系統登錄） */
+function renderOtAudit(){
+  const box = $('#otAudit'); if(!box) return;
+  const rows = [];
+  roster.forEach(p => otDaysOf(p.id).forEach(x => rows.push({p, x})));
+  if(!rows.length){
+    box.innerHTML = `<div class="card-title">💰 假日出勤未滿八小時：補休／加班費</div><p class="hint">本月沒有主責人安排、未滿八小時的假日出勤。</p>`;
+    return;
+  }
+  const pend = rows.filter(r => !r.x.choice).length;
+  const cnt = v => rows.filter(r => r.x.choice === v).length;
+  const body = rows.map(r=>`<tr>
+      <td><b>${r.p.name}</b> <span class="hint">${r.p.id}</span></td>
+      <td>${month}/${r.x.d}（${WD[wdOf(month,r.x.d)]}）${r.x.r.note ? `<br><span class="hint">${r.x.r.note}</span>` : ''}</td>
+      <td class="hint">${label(((data.shifts[r.p.id]||{})[r.x.d]||{}).am)||'—'}／${label(((data.shifts[r.p.id]||{})[r.x.d]||{}).pm)||'—'}　${hrsText(r.x.hrs)} 小時</td>
+      <td style="text-align:right">${r.x.choice ? `<span class="badge-ok">${r.x.choice}</span>` : '<span class="badge-no">尚未選擇</span>'}</td></tr>`).join('');
+  box.innerHTML = `<div class="card-title">💰 假日出勤未滿八小時：補休／加班費
+      ${pend ? `<span class="badge-no">${pend} 筆未選擇</span>` : '<span class="badge-ok">全部已選擇</span>'}</div>
+    <p class="hint" style="margin-bottom:10px">補休 ${cnt('補休')} 筆、加班費 ${cnt('加班費')} 筆。可依此直接在醫院排班系統登錄。</p>
+    <table class="status"><tbody>${body}</tbody></table>`;
+}
+
 /* ── 主管用：本月全院演講協助名單 ── */
 function renderLecAudit(){
   const box = $('#lecAudit'); if(!box) return;
@@ -2392,6 +2529,15 @@ async function init(){
          <p style="margin-top:10px">可點「⏰ 週末出勤挪移補休」卡片中的<b>選擇補休日</b>，系統只會列出區間內的日期。</p>`,
         [{key:'edit', text:'返回修改', filled:true}]);
       return;
+    }
+
+    // 假日出勤未滿八小時：須選擇補休或加班費
+    const otBad = otDaysOf(me).filter(x => !x.choice);
+    if(otBad.length){
+      const picked = await otChoiceBox(otBad);
+      if(!picked) return;
+      for(const [d, v] of Object.entries(picked)) await setOtChoice(+d, v);
+      renderOtBox(); otBad.forEach(x => refreshLabel(x.d));
     }
 
     // 協助全院演講日排休提醒

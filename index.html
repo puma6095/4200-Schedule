@@ -500,7 +500,7 @@ const COMP_WINDOWS_BY_YEAR = {
   }
 };
 let COMP_WINDOWS = COMP_WINDOWS_BY_YEAR[ROC_YEAR] || {};
-const BUILD  = '2026-12-15e';  // 版本標記：管理頁可看到，回報問題時請附上
+const BUILD  = '2026-12-15f';  // 版本標記：管理頁可看到，回報問題時請附上
 const XLFONT = 'Microsoft JhengHei';
 const MAX_EVENTS  = 12;  // 本月重要活動可輸入的行數上限
 const MIN_ON_DUTY = 8;   // 平日在班人數低於此值即標紅提醒
@@ -975,6 +975,32 @@ function dinnerDays(){
     while((m = re.exec(e))) if(+m[1] === month) out.push(+m[2]);
   });
   return [...new Set(out)];
+}
+/* { 日: [活動名稱] }：送出時列出該日的餐會 */
+function dinnerEvents(){
+  const out = {};
+  (data.events||[]).forEach(e=>{
+    if(!isDinnerEvent(e)) return;
+    const re = /(\d{1,2})\/(\d{1,2})/g; let m;
+    const nm = (e.match(/【([^】]+)】/) || [])[1] || e;
+    while((m = re.exec(e))) if(+m[1] === month && +m[2] >= 1 && +m[2] <= daysIn(month))
+      (out[+m[2]] = out[+m[2]] || []).push(nm);
+  });
+  return out;
+}
+/* 已排晚上時段（任一段在 17:00 之後結束，例：5-9）＝已排兩段班 */
+function hasEveningSeg(c){
+  c = c || {};
+  return [rangeSpan(c.am), rangeSpan(c.pm), exSpan(c.ex)].some(r => r && r[1] > 17.001);
+}
+/* 餐會日尚未排晚上時段者；平日整天請假者視為不支援，不列入 */
+function myDinnerMissing(){
+  const s = mine(), ev = dinnerEvents();
+  return Object.keys(ev).map(Number).sort((a,b)=>a-b).filter(d=>{
+    const c = s[d] || {am:'',pm:''};
+    if(hasEveningSeg(c)) return false;
+    return !(isWorkday(d) && isDayOff(c));   // 平日整天請假／off：不提醒；週末／假日預設 off 仍提醒
+  }).map(d => ({d, names: ev[d]}));
 }
 /* 當天完全沒有上班時段（請假、off、假日）視為排休 */
 function isDayOff(c){
@@ -2428,6 +2454,24 @@ async function init(){
            若非必要請避免於這幾天排休。</p>
          <ul style="margin:12px 0 0 18px">${rows}</ul>`,
         '確認要排休', '返回修改');
+      if(!go) return;
+    }
+
+    // 晚宴／餐會日兩段班提醒（只有支援者需排，可選擇仍要送出）
+    const dnBad = myDinnerMissing();
+    if(dnBad.length){
+      const rows = dnBad.map(x=>{
+        const c = s[x.d] || {am:'',pm:''};
+        return `<li style="margin-bottom:8px"><b>${month}/${x.d}（週${WD[wdOf(month,x.d)]}）</b>
+          ${x.names.map(n => `【${n}】`).join('、')}<br>
+          <span class="hint">目前填寫：${dayText(c)}</span></li>`;
+      }).join('');
+      const go = await confirmBox('🍽 晚宴／餐會兩段班提醒',
+        `<p>下列日期有晚宴／餐會，你目前沒有排晚上的時段。<b>有支援者請務必排兩段班</b>：
+           <span class="nw">﹝8-12、5-9﹞</span>或<span class="nw">﹝1-5、5-9﹞</span>（上午／下午欄選「✎ 自訂輸入…」填入，全天仍以 8 小時為限）。</p>
+         <ul style="margin:12px 0 0 18px">${rows}</ul>
+         <p style="margin-top:10px" class="hint">若你當天沒有支援，可直接按「不需支援，仍要送出」。</p>`,
+        '不需支援，仍要送出', '返回修改');
       if(!go) return;
     }
 

@@ -203,6 +203,25 @@ td.v.red{color:#D00;font-weight:600}
 .sumrow th,.sumrow td{background:#DCE5F8;font-weight:700;position:sticky;top:37px;z-index:3}
 .sumrow th.namecol,.sumrow th.pcol{z-index:5;background:#DCE5F8}
 .sumrow td.low{background:#FFDAD6;color:var(--md-error)}
+/* 假日出勤統計 */
+table.hstat{border-collapse:separate;border-spacing:0;font-size:13px;white-space:nowrap;width:100%}
+table.hstat th,table.hstat td{border-bottom:1px solid #E1E7E2;padding:6px 8px;text-align:center}
+table.hstat thead th{position:sticky;top:0;z-index:2;background:var(--md-surface-high);font-weight:700;font-size:12px}
+table.hstat th.nm{position:sticky;left:0;z-index:1;background:#fff;text-align:left;min-width:110px;box-shadow:1px 0 0 var(--md-outline)}
+table.hstat thead th.nm{z-index:3;background:var(--md-surface-high)}
+table.hstat th.cur,table.hstat td.cur{background:#E4F2E8}
+table.hstat thead th.cur{background:#CDE8D5}
+table.hstat td.z{color:#B6BDB8}
+table.hstat td.tot{font-weight:800;font-size:15px}
+table.hstat td.bar{min-width:150px;text-align:left}
+table.hstat td.bar i{display:inline-block;height:10px;border-radius:999px;background:var(--md-primary);vertical-align:middle;margin-right:8px}
+table.hstat tr.lo td.tot{color:#1E6B3A}
+table.hstat tr.hi td.tot{color:#B3261E}
+table.hstat tr.mine th.nm{background:#FFF1EE;box-shadow:inset 3px 0 0 var(--md-secondary),1px 0 0 var(--md-outline)}
+table.hstat tfoot td,table.hstat tfoot th{background:#DCE5F8;font-weight:700}
+.hsseg{display:inline-flex;border:1px solid var(--md-outline);border-radius:999px;overflow:hidden}
+.hsseg button{border:none;background:transparent;font:inherit;font-size:13px;font-weight:600;padding:6px 14px;cursor:pointer;color:var(--md-on-surface-variant)}
+.hsseg button.on{background:var(--md-primary-container);color:var(--md-on-primary-container)}
 .leaveline{display:flex;gap:10px;padding:7px 0;border-bottom:1px solid #ECF0F8;font-size:14px;flex-wrap:wrap}
 .leaveline b{min-width:76px}
 .leaveline span{background:var(--md-surface-container);border-radius:var(--shape-full);padding:2px 12px;font-size:13px}
@@ -274,6 +293,7 @@ table.status td:last-child{text-align:right}
   <div class="tabs">
     <button class="tab active" data-view="mine">📝 我的班表</button>
     <button class="tab" data-view="all">📋 全部總表</button>
+    <button class="tab" data-view="stats">📊 假日出勤統計</button>
     <button class="tab" data-view="admin">⚙️ 管理與匯出</button>
   </div>
 
@@ -365,6 +385,28 @@ table.status td:last-child{text-align:right}
     <div class="card" id="otAudit"></div>
     <div class="card" id="compAudit"></div>
     <div class="card" id="leaveBox"></div>
+  </section>
+
+  <!-- ── 假日出勤統計 ── -->
+  <section id="view-stats" class="hide">
+    <div class="card">
+      <div class="card-title">📊 假日出勤統計 <span class="sticker green" id="hsYear">—</span>
+        <button class="btn btn-outlined btn-sm" id="btnHsRefresh" style="margin-left:auto">🔄 重新整理</button>
+      </div>
+      <p class="hint" style="margin-bottom:12px">統計每位同仁在<b>週六、週日及國定假日</b>實際排有上班時段的天數（不論是否滿八小時，有上班即算一次），
+        方便主責人看出誰出勤較多、誰較少，作為往下安排的參考。綠色欄為目前選取的月份。</p>
+      <div class="row" style="margin-bottom:12px;gap:10px;flex-wrap:wrap">
+        <span class="hsseg" id="hsRange">
+          <button data-v="year" class="on">年度累計</button><button data-v="upto">截至本月</button><button data-v="month">僅本月</button>
+        </span>
+        <span class="hsseg" id="hsSort">
+          <button data-v="asc" class="on">次數少→多</button><button data-v="desc">次數多→少</button><button data-v="id">依名單順序</button>
+        </span>
+      </div>
+      <div id="hsSuggest" style="margin-bottom:12px"></div>
+      <div class="gridbox"><table class="hstat" id="hsTable"></table></div>
+    </div>
+    <div class="card" id="hsDetail"></div>
   </section>
 
   <!-- ── 管理 ── -->
@@ -509,7 +551,7 @@ const COMP_WINDOWS_BY_YEAR = {
   }
 };
 let COMP_WINDOWS = COMP_WINDOWS_BY_YEAR[ROC_YEAR] || {};
-const BUILD  = '2026-12-16b';  // 版本標記：管理頁可看到，回報問題時請附上
+const BUILD  = '2026-12-16c';  // 版本標記：管理頁可看到，回報問題時請附上
 const XLFONT = 'Microsoft JhengHei';
 const MAX_EVENTS  = 12;  // 本月重要活動可輸入的行數上限
 const MIN_ON_DUTY = 8;   // 平日在班人數低於此值即標紅提醒
@@ -2339,13 +2381,122 @@ function renderLecAudit(){
     <table class="status"><tbody>${rows}</tbody></table>`;
 }
 
+/* ── 假日出勤統計 ──────────────────────────────────────────
+   週六、週日及國定假日，只要當天排有任何上班時段（上午／下午／三段）即算出勤一次。
+   全年 12 個月資料另行快取（唯讀），目前月份一律使用畫面上的最新資料。 */
+const hsCache = {};                        // key: `${ROC_YEAR}-${m}` → 月資料或 null（讀取失敗）
+const hsOpt = {range:'year', sort:'asc'};
+let hsSeq = 0;
+function clearHsCache(){ Object.keys(hsCache).forEach(k => delete hsCache[k]); }
+async function hsMonthData(m){
+  const k = ROC_YEAR + '-' + m;
+  if(m === month) return (hsCache[k] = data);   // 目前月份用畫面最新資料，切到別月時保留本機最新版本
+  if(k in hsCache) return hsCache[k];
+  const r = await sget(mKey(m));
+  let md = null;
+  if(r !== undefined){
+    md = (r && r.shifts && Object.keys(r.shifts).length) ? r : (seedOf(m) || r || blankMonth());
+    hsCache[k] = md;                       // 讀取失敗不快取，下次再試
+  }
+  return md;
+}
+const isOffDay = (m,d) => isWknd(m,d) || !!holidayOf(m,d);
+function holidayWorkOf(md, pid, m){
+  const sh = ((md && md.shifts) || {})[pid] || {};
+  const out = [];
+  for(let d = 1; d <= daysIn(m); d++){
+    if(!isOffDay(m,d)) continue;
+    const c = sh[d];
+    if(c && hasWeekendWork(c)) out.push({d, c, h: dutyHours(c)});
+  }
+  return out;
+}
+async function renderHolidayStats(){
+  const seq = ++hsSeq;
+  const tbl = $('#hsTable');
+  $('#hsYear').textContent = `${ROC_YEAR} 年`;
+  const ms = Array.from({length:12}, (_,i)=>i+1);
+  if(ms.some(m => m !== month && !((ROC_YEAR + '-' + m) in hsCache)))
+    tbl.innerHTML = '<tbody><tr><td class="hint" style="padding:18px">讀取全年度班表中…</td></tr></tbody>';
+  const mds = await Promise.all(ms.map(hsMonthData));
+  if(seq !== hsSeq) return;                // 期間又觸發重繪，以最新一次為準
+  const failed = ms.filter((m,i) => !mds[i]);
+
+  const inRange = m => hsOpt.range === 'month' ? m === month : hsOpt.range === 'upto' ? m <= month : true;
+  const shown = ms.filter(inRange);
+  const rows = roster.map((p, idx)=>{
+    const per = {}; let cnt = 0, hrs = 0, full = 0;
+    ms.forEach((m,i)=>{
+      const w = holidayWorkOf(mds[i], p.id, m);
+      per[m] = w;
+      if(!inRange(m)) return;
+      cnt += w.length;
+      w.forEach(x => { hrs += x.h; if(x.h >= FULL_DAY_HOURS - 0.001) full++; });
+    });
+    return {p, idx, per, cnt, hrs, full};
+  });
+  if(!rows.length){ tbl.innerHTML = '<tbody><tr><td class="hint">尚無人員名單。</td></tr></tbody>'; return; }
+
+  const max = Math.max(...rows.map(r => r.cnt)), min = Math.min(...rows.map(r => r.cnt));
+  const avg = rows.reduce((a,r) => a + r.cnt, 0) / rows.length;
+  const sorted = rows.slice().sort((a,b)=>
+    hsOpt.sort === 'id' ? a.idx - b.idx :
+    hsOpt.sort === 'desc' ? (b.cnt - a.cnt || b.hrs - a.hrs || a.idx - b.idx)
+                          : (a.cnt - b.cnt || a.hrs - b.hrs || a.idx - b.idx));
+
+  const rangeTxt = hsOpt.range === 'month' ? `${month} 月` : hsOpt.range === 'upto' ? `1–${month} 月` : '全年度';
+  let h = `<thead><tr><th class="nm">人事號／姓名</th>`;
+  shown.forEach(m => h += `<th class="${m===month?'cur':''}">${m} 月${failed.includes(m)?' ⚠':''}</th>`);
+  h += `<th>合計次數</th><th>滿 8 小時</th><th>合計時數</th><th style="text-align:left">分布（${rangeTxt}）</th></tr></thead><tbody>`;
+  sorted.forEach(r=>{
+    const cls = [r.p.id===me ? 'mine' : '', max > min && r.cnt === min ? 'lo' : '', max > min && r.cnt === max ? 'hi' : ''].filter(Boolean).join(' ');
+    h += `<tr class="${cls}"><th class="nm"><small class="hint">${r.p.id}</small><br>${r.p.name}</th>`;
+    shown.forEach(m=>{
+      const w = r.per[m];
+      const tip = w.length ? w.map(x => `${m}/${x.d}(${WD[wdOf(m,x.d)]}) ${dayText(x.c)}`).join('\n') : '';
+      h += failed.includes(m) ? `<td class="z${m===month?' cur':''}">—</td>`
+        : `<td class="${w.length?'':'z '}${m===month?'cur':''}"${tip?` title="${tip.replace(/"/g,'&quot;')}"`:''}>${w.length}</td>`;
+    });
+    const pct = max ? Math.round(r.cnt / max * 100) : 0;
+    h += `<td class="tot">${r.cnt}</td><td>${r.full}</td><td>${hrsText(r.hrs)}</td>
+      <td class="bar"><i style="width:${Math.max(pct, r.cnt ? 4 : 0)}px"></i>${r.cnt ? (r.cnt > avg + 0.5 ? '偏多' : r.cnt < avg - 0.5 ? '偏少' : '') : '尚無'}</td></tr>`;
+  });
+  const colTot = m => rows.reduce((a,r) => a + r.per[m].length, 0);
+  h += `</tbody><tfoot><tr><th class="nm">全組合計</th>`;
+  shown.forEach(m => h += `<td class="${m===month?'cur':''}">${failed.includes(m)?'—':colTot(m)}</td>`);
+  h += `<td>${rows.reduce((a,r)=>a+r.cnt,0)}</td><td>${rows.reduce((a,r)=>a+r.full,0)}</td>
+    <td>${hrsText(rows.reduce((a,r)=>a+r.hrs,0))}</td><td class="hint" style="text-align:left">平均每人 ${hrsText(avg)} 次</td></tr></tfoot>`;
+  tbl.innerHTML = h;
+
+  // 建議優先安排：出勤次數最少的同仁
+  const least = rows.filter(r => r.cnt === min).map(r => r.p.name);
+  const most  = rows.filter(r => r.cnt === max).map(r => r.p.name);
+  $('#hsSuggest').innerHTML = max === min
+    ? `<span class="badge-ok">${rangeTxt}每位同仁假日出勤皆為 ${max} 次，目前分配平均</span>`
+    : `<div class="row" style="gap:8px;flex-wrap:wrap">
+        <span class="badge-ok">建議優先安排（${rangeTxt}最少 ${min} 次）：${least.join('、')}</span>
+        <span class="badge-no">出勤最多（${max} 次）：${most.join('、')}</span></div>`
+      + (failed.length ? `<p class="hint" style="margin-top:6px">⚠ ${failed.map(m=>m+' 月').join('、')}讀取失敗，未納入統計，請按「重新整理」再試。</p>` : '');
+
+  // 本月明細
+  const cur = rows.map(r => ({p:r.p, w:r.per[month]})).filter(x => x.w.length);
+  const offDays = []; for(let d = 1; d <= daysIn(month); d++) if(isOffDay(month,d)) offDays.push(d);
+  $('#hsDetail').innerHTML = `<div class="card-title">🗓 ${ymText(ROC_YEAR, month)} 假日出勤明細</div>` +
+    (cur.length ? cur.map(x => `<div class="leaveline"><b>${x.p.name}</b>${x.w.map(o =>
+        `<span>${month}/${o.d}（${WD[wdOf(month,o.d)]}）${dayText(o.c)}　${hrsText(o.h)} 小時</span>`).join('')}</div>`).join('')
+      : '<p class="hint">本月尚無假日出勤紀錄。</p>') +
+    `<p class="hint" style="margin-top:10px">本月假日共 ${offDays.length} 天，每日出勤人數：` +
+      offDays.map(d => `${month}/${d} <b>${rows.filter(r => r.per[month].some(o => o.d === d)).length}</b> 人`).join('、') + '</p>';
+}
+
 /* ── 畫面切換 ── */
 function switchView(v){
   $$('.tab').forEach(t=>t.classList.toggle('active', t.dataset.view===v));
-  ['mine','all','admin'].forEach(x=>$('#view-'+x).classList.toggle('hide', x!==v));
+  ['mine','all','stats','admin'].forEach(x=>$('#view-'+x).classList.toggle('hide', x!==v));
   $('#fabWrap').classList.toggle('hide', v!=='mine' || !me);
   if(v==='mine' && me){ renderEvents(); renderDays(); markProgress(); }
   if(v==='all') renderGrid();
+  if(v==='stats') renderHolidayStats();
   if(v==='admin' && isAdmin) renderAdmin();
 }
 
@@ -2398,6 +2549,7 @@ function renderMonth(){
   refreshCompPending();
   renderEvents(); renderDays(); markProgress(); renderCompBox();
   if(!$('#view-all').classList.contains('hide')) renderGrid();
+  if(!$('#view-stats').classList.contains('hide')) renderHolidayStats();
   if(isAdmin) renderAdmin();
 }
 let loadSeq = 0;
@@ -2479,6 +2631,14 @@ async function init(){
   ms.onchange = async e => { const [y, m] = e.target.value.split('-').map(Number); await goMonth(y, m); };
   $('#selMe').onchange = async e => { me = e.target.value; renderDays(); markProgress(); switchViewKeep(); };
   $$('.tab').forEach(t=>t.onclick = ()=>switchView(t.dataset.view));
+  [['#hsRange','range'],['#hsSort','sort']].forEach(([sel, key])=>{
+    $$(sel+' button').forEach(b=>b.onclick = ()=>{
+      hsOpt[key] = b.dataset.v;
+      $$(sel+' button').forEach(x=>x.classList.toggle('on', x === b));
+      renderHolidayStats();
+    });
+  });
+  $('#btnHsRefresh').onclick = ()=>{ clearHsCache(); renderHolidayStats(); };
 
   $('#btnAssign').onclick  = ()=> openAssignDialog('weekend');
   $('#btnLecture').onclick = ()=> openAssignDialog('lecture');

@@ -213,8 +213,6 @@ table.hstat th.cur,table.hstat td.cur{background:#E4F2E8}
 table.hstat thead th.cur{background:#CDE8D5}
 table.hstat td.z{color:#B6BDB8}
 table.hstat td.tot{font-weight:800;font-size:15px}
-table.hstat td.bar{min-width:150px;text-align:left}
-table.hstat td.bar i{display:inline-block;height:10px;border-radius:999px;background:var(--md-primary);vertical-align:middle;margin-right:8px}
 table.hstat tr.lo td.tot{color:#1E6B3A}
 table.hstat tr.hi td.tot{color:#B3261E}
 table.hstat tr.mine th.nm{background:#FFF1EE;box-shadow:inset 3px 0 0 var(--md-secondary),1px 0 0 var(--md-outline)}
@@ -403,7 +401,7 @@ table.status td:last-child{text-align:right}
           <button data-v="asc" class="on">次數少→多</button><button data-v="desc">次數多→少</button><button data-v="id">依名單順序</button>
         </span>
       </div>
-      <div id="hsSuggest" style="margin-bottom:12px"></div>
+      <div id="hsWarn"></div>
       <div class="gridbox"><table class="hstat" id="hsTable"></table></div>
     </div>
     <div class="card" id="hsDetail"></div>
@@ -551,7 +549,7 @@ const COMP_WINDOWS_BY_YEAR = {
   }
 };
 let COMP_WINDOWS = COMP_WINDOWS_BY_YEAR[ROC_YEAR] || {};
-const BUILD  = '2026-12-16c';  // 版本標記：管理頁可看到，回報問題時請附上
+const BUILD  = '2026-12-16d';  // 版本標記：管理頁可看到，回報問題時請附上
 const XLFONT = 'Microsoft JhengHei';
 const MAX_EVENTS  = 12;  // 本月重要活動可輸入的行數上限
 const MIN_ON_DUTY = 8;   // 平日在班人數低於此值即標紅提醒
@@ -2438,16 +2436,14 @@ async function renderHolidayStats(){
   if(!rows.length){ tbl.innerHTML = '<tbody><tr><td class="hint">尚無人員名單。</td></tr></tbody>'; return; }
 
   const max = Math.max(...rows.map(r => r.cnt)), min = Math.min(...rows.map(r => r.cnt));
-  const avg = rows.reduce((a,r) => a + r.cnt, 0) / rows.length;
   const sorted = rows.slice().sort((a,b)=>
     hsOpt.sort === 'id' ? a.idx - b.idx :
     hsOpt.sort === 'desc' ? (b.cnt - a.cnt || b.hrs - a.hrs || a.idx - b.idx)
                           : (a.cnt - b.cnt || a.hrs - b.hrs || a.idx - b.idx));
 
-  const rangeTxt = hsOpt.range === 'month' ? `${month} 月` : hsOpt.range === 'upto' ? `1–${month} 月` : '全年度';
   let h = `<thead><tr><th class="nm">人事號／姓名</th>`;
   shown.forEach(m => h += `<th class="${m===month?'cur':''}">${m} 月${failed.includes(m)?' ⚠':''}</th>`);
-  h += `<th>合計次數</th><th>滿 8 小時</th><th>合計時數</th><th style="text-align:left">分布（${rangeTxt}）</th></tr></thead><tbody>`;
+  h += `<th>合計次數</th><th>滿 8 小時</th><th>合計時數</th></tr></thead><tbody>`;
   sorted.forEach(r=>{
     const cls = [r.p.id===me ? 'mine' : '', max > min && r.cnt === min ? 'lo' : '', max > min && r.cnt === max ? 'hi' : ''].filter(Boolean).join(' ');
     h += `<tr class="${cls}"><th class="nm"><small class="hint">${r.p.id}</small><br>${r.p.name}</th>`;
@@ -2457,26 +2453,17 @@ async function renderHolidayStats(){
       h += failed.includes(m) ? `<td class="z${m===month?' cur':''}">—</td>`
         : `<td class="${w.length?'':'z '}${m===month?'cur':''}"${tip?` title="${tip.replace(/"/g,'&quot;')}"`:''}>${w.length}</td>`;
     });
-    const pct = max ? Math.round(r.cnt / max * 100) : 0;
-    h += `<td class="tot">${r.cnt}</td><td>${r.full}</td><td>${hrsText(r.hrs)}</td>
-      <td class="bar"><i style="width:${Math.max(pct, r.cnt ? 4 : 0)}px"></i>${r.cnt ? (r.cnt > avg + 0.5 ? '偏多' : r.cnt < avg - 0.5 ? '偏少' : '') : '尚無'}</td></tr>`;
+    h += `<td class="tot">${r.cnt}</td><td>${r.full}</td><td>${hrsText(r.hrs)}</td></tr>`;
   });
   const colTot = m => rows.reduce((a,r) => a + r.per[m].length, 0);
   h += `</tbody><tfoot><tr><th class="nm">全組合計</th>`;
   shown.forEach(m => h += `<td class="${m===month?'cur':''}">${failed.includes(m)?'—':colTot(m)}</td>`);
   h += `<td>${rows.reduce((a,r)=>a+r.cnt,0)}</td><td>${rows.reduce((a,r)=>a+r.full,0)}</td>
-    <td>${hrsText(rows.reduce((a,r)=>a+r.hrs,0))}</td><td class="hint" style="text-align:left">平均每人 ${hrsText(avg)} 次</td></tr></tfoot>`;
+    <td>${hrsText(rows.reduce((a,r)=>a+r.hrs,0))}</td></tr></tfoot>`;
   tbl.innerHTML = h;
 
-  // 建議優先安排：出勤次數最少的同仁
-  const least = rows.filter(r => r.cnt === min).map(r => r.p.name);
-  const most  = rows.filter(r => r.cnt === max).map(r => r.p.name);
-  $('#hsSuggest').innerHTML = max === min
-    ? `<span class="badge-ok">${rangeTxt}每位同仁假日出勤皆為 ${max} 次，目前分配平均</span>`
-    : `<div class="row" style="gap:8px;flex-wrap:wrap">
-        <span class="badge-ok">建議優先安排（${rangeTxt}最少 ${min} 次）：${least.join('、')}</span>
-        <span class="badge-no">出勤最多（${max} 次）：${most.join('、')}</span></div>`
-      + (failed.length ? `<p class="hint" style="margin-top:6px">⚠ ${failed.map(m=>m+' 月').join('、')}讀取失敗，未納入統計，請按「重新整理」再試。</p>` : '');
+  $('#hsWarn').innerHTML = failed.length
+    ? `<p class="hint" style="margin-bottom:10px;color:#B3261E">⚠ ${failed.map(m=>m+' 月').join('、')}讀取失敗，未納入統計，請按「重新整理」再試。</p>` : '';
 
   // 本月明細
   const cur = rows.map(r => ({p:r.p, w:r.per[month]})).filter(x => x.w.length);

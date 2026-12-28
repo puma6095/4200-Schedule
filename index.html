@@ -550,7 +550,7 @@ const COMP_WINDOWS_BY_YEAR = {
   }
 };
 let COMP_WINDOWS = COMP_WINDOWS_BY_YEAR[ROC_YEAR] || {};
-const BUILD  = '2026-12-28a';  // 版本標記：管理頁可看到，回報問題時請附上
+const BUILD  = '2026-12-28b';  // 版本標記：管理頁可看到，回報問題時請附上
 const XLFONT = 'Microsoft JhengHei';
 const MAX_EVENTS  = 12;  // 本月重要活動可輸入的行數上限
 const MIN_ON_DUTY = 8;   // 平日在班人數低於此值即標紅提醒
@@ -1016,8 +1016,16 @@ function dutyMeetings(){
 }
 /* 晚宴／餐會：活動事項含這些字眼的日期，提醒同仁排兩段班（上午 8-12 或 1-5、下午 5-9） */
 const DINNER_KEYS  = ['晚宴', '餐會'];
-const TWO_SEG_NOTE = '有支援者請務必排兩段班：<span class="nw">﹝8-12、5-9﹞</span>或<span class="nw">﹝1-5、5-9﹞</span>';
+/* 全體同仁皆需出席的晚宴／餐會（民國年-月-日）：提醒文字不寫「有支援者」 */
+const DINNER_ALL_DAYS = ['116-1-12'];
+const isDinnerAll = d => DINNER_ALL_DAYS.includes(`${ROC_YEAR}-${month}-${d}`);
+const TWO_SEG_NOTE = '請務必排兩段班：<span class="nw">﹝8-12、5-9﹞</span>或<span class="nw">﹝1-5、5-9﹞</span>';
 const isDinnerEvent = e => DINNER_KEYS.some(k => e.indexOf(k) >= 0);
+/* 活動提醒文字：該活動在本月的日期皆為全體出席時，不加「有支援者」 */
+function twoSegNote(e){
+  const ds = [...e.matchAll(/(\d{1,2})\/(\d{1,2})/g)].filter(x => +x[1] === month).map(x => +x[2]);
+  return (ds.length && ds.every(isDinnerAll) ? '' : '有支援者') + TWO_SEG_NOTE;
+}
 function dinnerDays(){
   const out = [];
   (data.events||[]).forEach(e=>{
@@ -1426,7 +1434,7 @@ function markProgress(){
 function renderEvents(){
   $('#eventList').innerHTML = data.events.length
     ? data.events.map(e=>`<div class="evline"><span>・${e}</span>${isDinnerEvent(e) && e.indexOf('兩段班') < 0
-        ? `<span class="dn-note">${TWO_SEG_NOTE}</span>` : ''}${isNoonEvent(e)
+        ? `<span class="dn-note">${twoSegNote(e)}</span>` : ''}${isNoonEvent(e)
         ? `<span class="ev-br"></span><span class="ev-sub">⏰ 12:30 開會佔用午休，請記得排${MEETING_SHIFTS.map(x => `「${x.desc}」${x.am}、${x.pm}`).join(' 或 ')}</span>` : ''}</div>`).join('')
     : '<span class="hint">（本月尚未輸入活動事項）</span>';
 }
@@ -2751,21 +2759,22 @@ async function init(){
       if(!go) return;
     }
 
-    // 晚宴／餐會日兩段班提醒（只有支援者需排，可選擇仍要送出）
+    // 晚宴／餐會日兩段班提醒（全體出席者皆需排，其餘只有支援者需排；可選擇仍要送出）
     const dnBad = myDinnerMissing();
     if(dnBad.length){
+      const allIn = dnBad.every(x => isDinnerAll(x.d));     // 全部都是全體出席的餐會
       const rows = dnBad.map(x=>{
         const c = s[x.d] || {am:'',pm:''};
         return `<li style="margin-bottom:8px"><b>${month}/${x.d}（週${WD[wdOf(month,x.d)]}）</b>
-          ${x.names.map(n => `【${n}】`).join('、')}<br>
+          ${x.names.map(n => `【${n}】`).join('、')}${isDinnerAll(x.d) ? '　<b>全體出席</b>' : ''}<br>
           <span class="hint">目前填寫：${dayText(c)}</span></li>`;
       }).join('');
       const go = await confirmBox('🍽 晚宴／餐會兩段班提醒',
-        `<p>下列日期有晚宴／餐會，你目前沒有排晚上的時段。<b>有支援者請務必排兩段班</b>：
+        `<p>下列日期有晚宴／餐會，你目前沒有排晚上的時段。<b>${allIn ? '' : dnBad.some(x => isDinnerAll(x.d)) ? '標示「全體出席」者及有支援者' : '有支援者'}請務必排兩段班</b>：
            <span class="nw">﹝8-12、5-9﹞</span>或<span class="nw">﹝1-5、5-9﹞</span>（上午選 8-12 或 1-5、下午選 5-9 即可，全天仍以 8 小時為限）。</p>
          <ul style="margin:12px 0 0 18px">${rows}</ul>
-         <p style="margin-top:10px" class="hint">若你當天沒有支援，可直接按「不需支援，仍要送出」。</p>`,
-        '不需支援，仍要送出', '返回修改');
+         ${allIn ? '' : '<p style="margin-top:10px" class="hint">若你當天沒有支援，可直接按「不需支援，仍要送出」。</p>'}`,
+        allIn ? '仍要送出' : '不需支援，仍要送出', '返回修改');
       if(!go) return;
     }
 

@@ -89,6 +89,10 @@ body::before{content:'';position:fixed;inset:0;pointer-events:none;z-index:0;bac
 .dayrow{display:grid;grid-template-columns:86px 1fr 1fr;gap:10px;align-items:center;padding:9px 12px;border-radius:var(--shape-md);background:var(--md-surface-low);border:1px solid transparent;margin-bottom:6px}
 .dayrow.weekend{background:var(--md-surface-container)}
 .dayrow.holiday{background:#FDECEC}
+/* 中華民國國旗：Windows 不支援國旗表情符號（會顯示成 TW），故以 SVG 繪製 */
+.twflag{display:inline-block;width:1.5em;height:1em;vertical-align:-.12em;border-radius:2px;
+  background:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 20'><path fill='%23FE0000' d='M0 0h30v20H0z'/><path fill='%23000095' d='M0 0h15v10H0z'/><polygon fill='%23fff' points='7.50,1.25 8.00,3.13 9.38,1.75 8.87,3.63 10.75,3.12 9.37,4.50 11.25,5.00 9.37,5.50 10.75,6.87 8.87,6.37 9.38,8.25 8.00,6.87 7.50,8.75 7.00,6.87 5.62,8.25 6.13,6.37 4.25,6.88 5.63,5.50 3.75,5.00 5.63,4.50 4.25,3.12 6.13,3.63 5.62,1.75 7.00,3.13'/><circle cx='7.5' cy='5' r='2' fill='%23fff' stroke='%23000095' stroke-width='.25'/></svg>") center/100% 100% no-repeat;
+  -webkit-print-color-adjust:exact;print-color-adjust:exact}
 .dayrow.meeting{background:#EAF0FF;box-shadow:inset 3px 0 0 var(--md-primary)}
 .dayrow.duty{background:#E9F7F0;box-shadow:inset 3px 0 0 var(--md-tertiary)}
 .dayrow.compday{background:#FFF7EB;box-shadow:inset 3px 0 0 #E8942A}
@@ -434,7 +438,7 @@ table.status td:last-child{text-align:right}
       </div>
 
       <div class="card">
-        <div class="card-title">🎌 國定假日</div>
+        <div class="card-title"><span class="twflag" aria-hidden="true"></span> 國定假日</div>
         <p class="hint" id="holidayList" style="margin-bottom:10px"></p>
         <div class="row">
           <button class="btn btn-filled btn-sm" id="btnHoliday">套用國定假日至全體同仁</button>
@@ -550,7 +554,7 @@ const COMP_WINDOWS_BY_YEAR = {
   }
 };
 let COMP_WINDOWS = COMP_WINDOWS_BY_YEAR[ROC_YEAR] || {};
-const BUILD  = '2026-12-28b';  // 版本標記：管理頁可看到，回報問題時請附上
+const BUILD  = '2026-12-28c';  // 版本標記：管理頁可看到，回報問題時請附上
 const XLFONT = 'Microsoft JhengHei';
 const MAX_EVENTS  = 12;  // 本月重要活動可輸入的行數上限
 const MIN_ON_DUTY = 8;   // 平日在班人數低於此值即標紅提醒
@@ -890,7 +894,7 @@ function renderDays(){
       if(c.am !== hn || c.pm !== 'off'){ c.am = hn; c.pm = 'off'; dirty = true; }
       h += `<div class="dayrow holiday" data-d="${d}">
         ${dayLabelHTML(d)}
-        <div class="slot full">🎌 ${hn}　<small>全日休假</small></div>
+        <div class="slot full"><span class="twflag" aria-hidden="true"></span> ${hn}　<small>全日休假</small></div>
       </div>`;
       continue;
     }

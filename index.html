@@ -546,10 +546,11 @@ const COMP_WINDOWS_BY_YEAR = {
   },
   116: {
     // 院方公告後依格式填入，例：'1-9': ['12-21','1-15'] 或跨年 ['115-12-21','1-15']
+  '1-24':['1-25','2-5']         // 週日：二週內（2/4、2/5 為春節假期，實際可排至 2/3）
   }
 };
 let COMP_WINDOWS = COMP_WINDOWS_BY_YEAR[ROC_YEAR] || {};
-const BUILD  = '2026-12-16d';  // 版本標記：管理頁可看到，回報問題時請附上
+const BUILD  = '2026-12-28a';  // 版本標記：管理頁可看到，回報問題時請附上
 const XLFONT = 'Microsoft JhengHei';
 const MAX_EVENTS  = 12;  // 本月重要活動可輸入的行數上限
 const MIN_ON_DUTY = 8;   // 平日在班人數低於此值即標紅提醒

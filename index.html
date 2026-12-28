@@ -555,7 +555,7 @@ const COMP_WINDOWS_BY_YEAR = {
   }
 };
 let COMP_WINDOWS = COMP_WINDOWS_BY_YEAR[ROC_YEAR] || {};
-const BUILD  = '2026-12-28d';  // 版本標記：管理頁可看到，回報問題時請附上
+const BUILD  = '2026-12-28e';  // 版本標記：管理頁可看到，回報問題時請附上
 const XLFONT = 'Microsoft JhengHei';
 const MAX_EVENTS  = 12;  // 本月重要活動可輸入的行數上限
 const MIN_ON_DUTY = 8;   // 平日在班人數低於此值即標紅提醒
@@ -771,9 +771,11 @@ function cell(d){ const s=mine(); if(!s[d]) s[d]={am:'',pm:''};
 const autoStd = () => ROC_YEAR >= AUTO_STD_FROM;
 const isBlankDay = c => !c || (!c.am && !c.pm && !c.ex);
 const sameDay = (a, b) => ['am','pm','ex'].every(k => ((a||{})[k] || '') === ((b||{})[k] || ''));
+/* 某人當天的安排紀錄；t 為個人時段（同一天可排不同時段），沒有則用共同時段 */
 const assignedIn = (md, id, d) => {
   const a = ((md && md.assign) || {})[d];
-  return a && String(a.who || '').split(',').includes(id) ? a : null;
+  if(!a || !id || !String(a.who || '').split(',').includes(id)) return null;
+  return Object.assign({}, a, (a.t || {})[id]);
 };
 /* 空白日期應帶入的班別：主責人已排定者依其安排，其餘為標準班（舊年度維持空白 → null） */
 function fillFor(md, m, id, d){
@@ -2113,7 +2115,7 @@ function lectureDaysOfMonth(){
 const ASSIGN_MODES = {
   weekend: {
     kind:'weekend', icon:'📋', title:'安排假日出勤',
-    desc:'勾選當天需出勤的同仁，系統會直接寫入他們的班表。滿八小時者，登入後會看到挪移補休提醒；未滿八小時者，需自行選擇換「補休」或「加班費」。',
+    desc:'勾選當天需出勤的同仁，系統只會寫入這次有異動的人。滿八小時者，登入後會看到挪移補休提醒；未滿八小時者，需自行選擇換「補休」或「加班費」。',
     days:()=>weekendDaysOfMonth(), am:'8-12', pm:'1-5',
     noteLab:'活動名稱（選填，會顯示在同仁的提醒卡上）',
     notePh:'例：360°醫學人生系列活動',
@@ -2136,11 +2138,7 @@ function timeText(v){
   return f(m[1],m[2]) + '–' + f(m[3],m[4]);
 }
 /* 這一天我有沒有被主責人排到 */
-function assignedToMe(d){
-  const r = (data.assign || {})[d];
-  if(!r || !me) return null;
-  return String(r.who || '').split(',').includes(me) ? r : null;
-}
+function assignedToMe(d){ return assignedIn(data, me, d); }
 
 function openAssignDialog(modeKey){
   const M = ASSIGN_MODES[modeKey] || ASSIGN_MODES.weekend;
@@ -2178,6 +2176,9 @@ function openAssignDialog(modeKey){
     </div>
 
     <div class="ashrs" id="_aHrs"></div>
+    <p class="hint" style="margin-top:8px">上方時段只會套用給<b>新勾選</b>的同仁，已排定的同仁維持原時段。</p>
+    <label class="hint" style="display:flex;align-items:center;gap:8px;margin-top:6px;cursor:pointer">
+      <input type="checkbox" id="_aRe" style="width:16px;height:16px;flex:none;margin:0"> 連同已排定的同仁，一併改為上方時段</label>
 
     <div style="margin:12px 0 10px">
       <div class="aslab">${M.noteLab}</div>
@@ -2186,6 +2187,7 @@ function openAssignDialog(modeKey){
 
     <div class="aslab" style="margin-bottom:4px">協助同仁　<span id="_aCnt"></span></div>
     <div class="asgrid" id="_aList"></div>
+    <div id="_aSum" style="font-size:13px;margin-top:10px"></div>
 
     <div class="row" style="justify-content:space-between;margin-top:14px">
       <button class="btn btn-outlined btn-sm" id="_aAll">全選／全不選</button>
@@ -2225,23 +2227,51 @@ function openAssignDialog(modeKey){
     c.oninput = paintHrs;
   });
 
+  /* 開啟當下的狀態：on＝已排定且有出勤、gone＝曾安排但目前沒有出勤（休假或被改掉） */
+  let init = {}, autoNote = '';
+  const nameOf = id => (roster.find(p=>p.id===id)||{}).name || id;
+  const boxesOf = () => [...mask.querySelectorAll('#_aList input')];
+  /* 只取「使用者實際動過」的差異，其餘同仁一律不碰 */
+  const planOf = ()=>{
+    const add = [], del = [], stay = [], drop = [];
+    boxesOf().forEach(b=>{
+      const v = init[b.value];
+      if(b.checked) (v.on ? stay : add).push(b.value);
+      else if(v.on) del.push(b.value);
+      else if(v.gone && !b.indeterminate) drop.push(b.value);
+    });
+    return {add, del, stay, drop, retime: $$m('#_aRe').checked};
+  };
+  const refreshSum = ()=>{
+    const P = planOf(), nm = a => a.map(nameOf).join('、');
+    $$m('#_aCnt').innerHTML = `<b>已勾選 ${P.add.length + P.stay.length} 位</b>`;
+    const parts = [];
+    if(P.add.length)  parts.push(`<b>新增</b>：${nm(P.add)}`);
+    if(P.del.length)  parts.push(`<b style="color:#B3261E">取消出勤</b>：${nm(P.del)}`);
+    if(P.drop.length) parts.push(`<b>移出安排紀錄</b>：${nm(P.drop)}`);
+    if(P.stay.length) parts.push(P.retime ? `<b style="color:#B3261E">改為上方時段</b>：${nm(P.stay)}` : `維持原時段：${P.stay.length} 位`);
+    $$m('#_aSum').innerHTML = parts.join('<br>');
+  };
+  $$m('#_aRe').onchange = refreshSum;
+
   const paint = ()=>{
     const d = +dSel.value;
-    const a = (data.assign || {})[d];
-    if(a && a.kind === M.kind && a.note) $$m('#_aNote').value = a.note;
+    const a0 = (data.assign || {})[d], a = a0 && a0.kind === M.kind ? a0 : null;
+    const noteEl = $$m('#_aNote');
+    if(noteEl.value === autoNote) noteEl.value = (a && a.note) || '';   // 換日期時帶入該日名稱，自行輸入的不動
+    autoNote = (a && a.note) || '';
+    init = {};
     $$m('#_aList').innerHTML = roster.map(p=>{
       const c = ((data.shifts||{})[p.id]||{})[d] || {am:'',pm:''};
-      const on = a && a.kind === M.kind
-        ? String(a.who||'').split(',').includes(p.id)
-        : (M.kind === 'weekend' && hasWeekendWork(c));
-      const now = (c.am || c.pm) ? `${label(c.am)||'—'}／${label(c.pm)||'—'}` : '未填';
-      return `<label class="ascell"><input type="checkbox" value="${p.id}"${on?' checked':''}>
-        <span class="nm">${p.name}</span><small>${now}</small></label>`;
+      const inWho = !!(a && String(a.who||'').split(',').includes(p.id));
+      const work = hasWeekendWork(c);
+      const v = init[p.id] = {cur: Object.assign({}, c), on: work && (inWho || M.kind === 'weekend'), gone: inWho && !work};
+      const now = (c.am || c.pm) ? `${label(c.am)||'—'}／${label(c.pm)||'—'}${hasEx(c) ? '／'+label(c.ex) : ''}` : '未填';
+      return `<label class="ascell"><input type="checkbox" value="${p.id}"${v.on?' checked':''}>
+        <span class="nm">${p.name}</span><small${v.gone ? ' style="color:#B3261E" title="曾安排出勤，但目前班表沒有出勤"' : ''}>${v.gone?'⚠ ':''}${now}</small></label>`;
     }).join('');
-    const boxes = mask.querySelectorAll('#_aList input');
-    const cnt = ()=> $$m('#_aCnt').innerHTML = `<b>已勾選 ${[...boxes].filter(b=>b.checked).length} 位</b>`;
-    boxes.forEach(b=> b.onchange = cnt);
-    cnt(); paintHrs();
+    boxesOf().forEach(b=>{ b.indeterminate = init[b.value].gone; b.onchange = refreshSum; });
+    refreshSum(); paintHrs();
   };
   paint();
   dSel.onchange = paint;
@@ -2258,6 +2288,8 @@ function openAssignDialog(modeKey){
   $$m('#_aOK').onclick = async ()=>{
     const d  = +dSel.value;
     const am = valOf('_aAM'), pm = valOf('_aPM');
+    const P = planOf(), useTime = P.add.length > 0 || (P.retime && P.stay.length > 0);
+    if(useTime){
     if(am === 'off' && pm === 'off') return toast('請至少設定一個時段');
     if(!am || !pm) return toast('「其他」欄位尚未填寫時段');
     if(dutyHours({am, pm}) > MAX_DAY_HOURS + 0.001){
@@ -2267,34 +2299,66 @@ function openAssignDialog(modeKey){
         [{key:'ok', text:'返回調整', filled:true}]);
       return;
     }
+    }
     const note = $$m('#_aNote').value.trim();
-    const picked = [...mask.querySelectorAll('#_aList input')].filter(b=>b.checked).map(b=>b.value);
+    const m = month, touched = [...P.add, ...P.del, ...P.drop, ...(P.retime ? P.stay : [])];
+
+    // 視窗開啟期間資料可能已被他人更動：以最新資料為準，要更動的人若已不同就不寫入
+    const fresh = await withBusy($$m('#_aOK'), '套用中…', ()=> readMonthSafe(m));
+    if(fresh === undefined) return toast(READ_FAIL_MSG);
+    if(!mask.isConnected || m !== month) return;               // 讀取期間已取消
+    fillDefaults(fresh, m);
+    const curOf = id => (fresh.shifts[id]||{})[d] || {am:'',pm:''};
+    const moved = touched.filter(id => !sameDay(curOf(id), init[id].cur));
+    if(moved.length){
+      close(); await syncMonth();
+      return alertBox('班表已被更新', `<p>${moved.map(nameOf).join('、')} 在 ${m}/${d} 的班別剛被其他人更動，為避免覆蓋，這次尚未套用。請重新開啟安排視窗確認。</p>`);
+    }
     close();
 
-    const prev = (data.assign || {})[d];
-    const prevWho = (prev && prev.kind === M.kind) ? String(prev.who||'').split(',').filter(Boolean) : [];
-    const shifts = {};
-    let add = 0, del = 0;
-    roster.forEach(p=>{
-      const cur = ((data.shifts||{})[p.id]||{})[d] || {am:'',pm:''};
-      if(picked.includes(p.id)){
-        if(cur.am !== am || cur.pm !== pm){ shifts[p.id] = {[d]: {am, pm}}; add++; }
-      } else if(prevWho.includes(p.id) || (M.kind === 'weekend' && isWknd(month,d) && hasWeekendWork(cur))){
-        shifts[p.id] = {[d]: defaultOf(month, d)}; del++;     // 取消勾選 → 還原為該日預設班
-      }
+    const p0 = (fresh.assign || {})[d], prev = p0 && p0.kind === M.kind ? p0 : null;
+    const prevWho = prev ? String(prev.who||'').split(',').filter(Boolean) : [];
+    const out = new Set([...P.del, ...P.drop]);
+    const who = [...new Set([...prevWho, ...P.stay, ...P.add])].filter(id => !out.has(id));
+    const shifts = {}, t = {};
+    const put = (id, v) => {
+      const cur = curOf(id);
+      if(cur.am === v.am && cur.pm === v.pm) return false;
+      shifts[id] = {[d]: v}; return true;
+    };
+    // 每個人的時段分開記錄：原有的人維持原安排時段，不受這次設定影響
+    who.forEach(id=>{
+      const old = assignedIn(prev ? fresh : null, id, d), c = curOf(id);
+      if(hasWeekendWork(c) && (M.kind === 'weekend' || !old)) t[id] = {am: c.am || '', pm: c.pm || ''};   // 假日以實際出勤為準
+      else if(old) t[id] = {am: old.am || '', pm: old.pm || ''};
     });
-    if(!add && !del) return toast('沒有異動');
+    let re = 0;
+    P.add.forEach(id=>{ put(id, {am, pm}); t[id] = {am, pm}; });
+    if(P.retime) P.stay.forEach(id=>{ if(put(id, {am, pm})) re++; t[id] = {am, pm}; });
+    P.del.forEach(id=>{                                       // 取消勾選 → 還原為該日預設班
+      shifts[id] = {[d]: Object.assign(defaultOf(m, d), hasEx(curOf(id)) ? {ex:''} : {})};
+    });
+    const add = P.add.length, del = P.del.length;
+    const whoSame = prev && who.length === prevWho.length && who.every(id => prevWho.includes(id));
+    if(!add && !del && !re && whoSame && note === (prev.note || '')) return toast('沒有異動');
+    if(!prev && !who.length && !del) return toast('沒有異動');
 
-    const patch = {shifts, assign: {[d]: {kind: M.kind, by: meName, note, at: stamp(),
-      who: picked.join(','), am, pm, hrs: Math.round(dutyHours({am,pm})*10)/10}}};
+    const main = useTime || !prev ? (useTime ? {am, pm} : (t[who[0]] || {am, pm})) : {am: prev.am, pm: prev.pm};
+    const bys = prev ? String(prev.by||'').split('、').filter(Boolean) : [];
+    if(!bys.includes(meName)) bys.push(meName);
+    const rec = {kind: M.kind, by: bys.join('、'), note, at: stamp(), who: who.join(','), t,
+      am: main.am, pm: main.pm, hrs: Math.round(dutyHours(main)*10)/10};
+    const patch = {assign: {[d]: rec}};
+    if(Object.keys(shifts).length) patch.shifts = shifts;
     setSaving(true);
     let ok = false;
     try{ ok = await spatch(mKey(month), patch); } finally { setSaving(false); }
     if(!ok) return toast('⚠️ 儲存失敗，請稍後再試');
-    mergeInto(data, patch); mergeInto(baseShifts, patch.shifts);
+    data = Object.assign(blankMonth(), fresh);               // 先換成剛讀到的最新資料，再併入這次的異動
+    mergeInto(data, patch); settleMonth(m);
     renderMonth();
-    const need = isWknd(month,d) && dutyHours({am,pm}) >= FULL_DAY_HOURS - 0.001;
-    toast(`✅ ${month}/${d} ${M.kind==='lecture'?'演講協助':'假日出勤'}已安排 ${picked.length} 位`
+    const need = (add || re) && isWknd(month,d) && dutyHours({am,pm}) >= FULL_DAY_HOURS - 0.001;
+    toast(`✅ ${month}/${d} ${M.kind==='lecture'?'演講協助':'假日出勤'}：新增 ${add} 位${re ? `、改時段 ${re} 位` : ''}，其餘維持不變`
       + (need ? '（需挪移補休）' : '') + (del ? `；取消 ${del} 位` : ''));
   };
 }
@@ -2304,9 +2368,8 @@ function myLectures(){
   if(!me) return [];
   const a = data.assign || {}, out = [];
   Object.keys(a).forEach(k=>{
-    const r = a[k];
+    const r = assignedToMe(k);
     if(!r || r.kind !== 'lecture') return;
-    if(!String(r.who||'').split(',').includes(me)) return;
     out.push({d:+k, r});
   });
   return out.sort((x,y)=>x.d-y.d);
@@ -2340,7 +2403,7 @@ function renderLecBox(){
     ${items}</div>`;
   box.querySelectorAll('button[data-lec]').forEach(b=>{
     b.onclick = async ()=>{
-      const d = +b.dataset.lec, r = (data.assign||{})[d];
+      const d = +b.dataset.lec, r = assignedToMe(d);
       if(!r) return;
       mine()[d] = Object.assign(mine()[d] || {}, {am: r.am, pm: r.pm});
       const ok = await saveMine();

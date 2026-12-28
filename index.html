@@ -555,7 +555,7 @@ const COMP_WINDOWS_BY_YEAR = {
   }
 };
 let COMP_WINDOWS = COMP_WINDOWS_BY_YEAR[ROC_YEAR] || {};
-const BUILD  = '2026-12-28e';  // 版本標記：管理頁可看到，回報問題時請附上
+const BUILD  = '2026-12-28f';  // 版本標記：管理頁可看到，回報問題時請附上
 const XLFONT = 'Microsoft JhengHei';
 const MAX_EVENTS  = 12;  // 本月重要活動可輸入的行數上限
 const MIN_ON_DUTY = 8;   // 平日在班人數低於此值即標紅提醒
@@ -771,11 +771,49 @@ function cell(d){ const s=mine(); if(!s[d]) s[d]={am:'',pm:''};
 const autoStd = () => ROC_YEAR >= AUTO_STD_FROM;
 const isBlankDay = c => !c || (!c.am && !c.pm && !c.ex);
 const sameDay = (a, b) => ['am','pm','ex'].every(k => ((a||{})[k] || '') === ((b||{})[k] || ''));
-/* 某人當天的安排紀錄；t 為個人時段（同一天可排不同時段），沒有則用共同時段 */
+/* ── 安排紀錄 ──
+   同一天可有多場活動，各自存在 assign[日].acts[活動代碼] = {name, by, at, who, t:{人事號:{am,pm}}}，
+   各主責人只寫入自己那一場，不會動到同日其他活動。
+   assign[日] 外層的 who／note／by／t 為各場彙總，一律由 acts 推算。 */
+const actKey  = name => String(name || '').replace(/\s+/g, '') || '未命名活動';
+const splitIds = v => String(v || '').split(',').filter(Boolean);
+const isOnSlot = v => !!v && v !== 'off';
+/* 兩個時段合併：上午、下午各取有出勤的一方 */
+const joinSlots = (a, b) => ({am: isOnSlot(a.am) ? a.am : (b.am || a.am || 'off'), pm: isOnSlot(a.pm) ? a.pm : (b.pm || a.pm || 'off')});
+/* 兩場活動的時段是否相撞：同一格都要出勤、時間重疊，或合計超過 8 小時 */
+function slotClash(a, b){
+  if((isOnSlot(a.am) && isOnSlot(b.am)) || (isOnSlot(a.pm) && isOnSlot(b.pm))) return true;
+  const j = joinSlots(a, b), x = rangeSpan(j.am), y = rangeSpan(j.pm);
+  return !!(x && y && x[0] < y[1] && y[0] < x[1]) || overHours(j);
+}
+function normAssign(md){
+  Object.keys(md.assign || {}).forEach(d=>{
+    const a = md.assign[d]; if(!a) return;
+    if(!a.acts){                                   // 舊格式（一天一筆）→ 視為一場活動
+      const t = {};
+      splitIds(a.who).forEach(id => { t[id] = Object.assign({am: a.am || 'off', pm: a.pm || 'off'}, (a.t || {})[id]); });
+      a.acts = {[actKey(a.note)]: {name: a.note || '未命名活動', by: a.by || '', at: a.at || '', who: a.who || '', t}};
+      a.legacy = true;                             // 尚未以新格式存回
+    }
+    const live = Object.values(a.acts).filter(x => splitIds(x.who).length), t = {};
+    live.forEach(x => splitIds(x.who).forEach(id => {
+      const v = (x.t || {})[id] || {am:'off', pm:'off'};
+      t[id] = t[id] ? joinSlots(t[id], v) : Object.assign({}, v);
+    }));
+    a.t = t; a.who = Object.keys(t).join(',');
+    if(live.length){
+      a.note = live.map(x => x.name).join('、');
+      a.by = [...new Set(live.map(x => x.by).filter(Boolean))].join('、');
+    }
+  });
+}
+/* 某人當天的安排：只帶入本人參與的活動名稱、主責人與時段 */
 const assignedIn = (md, id, d) => {
   const a = ((md && md.assign) || {})[d];
-  if(!a || !id || !String(a.who || '').split(',').includes(id)) return null;
-  return Object.assign({}, a, (a.t || {})[id]);
+  if(!a || !id || !splitIds(a.who).includes(id)) return null;
+  const own = Object.values(a.acts || {}).filter(x => splitIds(x.who).includes(id));
+  return Object.assign({}, a, own.length ? {note: own.map(x => x.name).join('、'),
+    by: [...new Set(own.map(x => x.by).filter(Boolean))].join('、')} : {}, (a.t || {})[id]);
 };
 /* 空白日期應帶入的班別：主責人已排定者依其安排，其餘為標準班（舊年度維持空白 → null） */
 function fillFor(md, m, id, d){
@@ -786,6 +824,7 @@ function fillFor(md, m, id, d){
 /* 只補整天空白的日期，已填的一律不動 */
 function fillDefaults(md, m){
   if(!md) return md;
+  normAssign(md);
   md.shifts = md.shifts || {};
   roster.forEach(p=>{
     const sh = md.shifts[p.id] = md.shifts[p.id] || {};
@@ -1959,7 +1998,7 @@ function renderCompBox(){
     return `<div class="compitem">
       <div style="min-width:0">
         <div class="t">${x.m}/${x.d}（週${x.win.kind}）出勤滿八小時</div>
-        ${(()=>{ const a = assignOf(x.m, x.d); return a ? `<div class="asgnote">由 ${a.by} 安排${a.note?`｜${a.note}`:''}</div>` : ''; })()}
+        ${(()=>{ const a = assignedIn(monthDataOf(x.m), me, x.d); return a ? `<div class="asgnote">由 ${a.by} 安排${a.note?`｜${a.note}`:''}</div>` : ''; })()}
         <div class="w">須於 <b>${winText(x.win)}</b> 的平日挪移補休一日（${x.win.weeks} 週內）</div>
         <div class="w">${note}</div>
       </div>
@@ -2083,7 +2122,7 @@ function renderCompAudit(){
       : `<span class="badge-no">尚未安排</span>`;
     return `<tr>
       <td><b>${r.p.name}</b></td>
-      <td>${r.x.m}/${r.x.d}（${r.x.win.kind}）${(()=>{ const a = assignOf(r.x.m, r.x.d); return a && a.note ? `<br><span class="hint">${a.note}</span>` : ''; })()}</td>
+      <td>${r.x.m}/${r.x.d}（${r.x.win.kind}）${(()=>{ const a = assignedIn(monthDataOf(r.x.m), r.p.id, r.x.d); return a && a.note ? `<br><span class="hint">${a.note}</span>` : ''; })()}</td>
       <td class="hint">${winText(r.x.win)}</td>
       <td style="text-align:right">${badge}</td></tr>`;
   }).join('');
@@ -2102,10 +2141,6 @@ function weekendDaysOfMonth(){
   for(let d = 1; d <= n; d++) if(isWknd(month,d) && !holidayOf(month,d)) out.push(d);
   return out;
 }
-function assignOf(m, d){
-  const md = monthDataOf(m);
-  return (md && md.assign && md.assign[d]) ? md.assign[d] : null;
-}
 /* 可安排的日期：假日出勤＝週六日；全院演講＝週一至週五（國定假日整日休息，一律排除） */
 function lectureDaysOfMonth(){
   const n = daysIn(month), out = [];
@@ -2117,7 +2152,7 @@ const ASSIGN_MODES = {
     kind:'weekend', icon:'📋', title:'安排假日出勤',
     desc:'勾選當天需出勤的同仁，系統只會寫入這次有異動的人。滿八小時者，登入後會看到挪移補休提醒；未滿八小時者，需自行選擇換「補休」或「加班費」。',
     days:()=>weekendDaysOfMonth(), am:'8-12', pm:'1-5',
-    noteLab:'活動名稱（選填，會顯示在同仁的提醒卡上）',
+    noteLab:'活動（同一天有多場時，請選擇你負責的那一場）',
     notePh:'例：360°醫學人生系列活動',
     empty:'本月沒有可安排的週六／週日'
   },
@@ -2125,7 +2160,7 @@ const ASSIGN_MODES = {
     kind:'lecture', icon:'🎤', title:'安排協助全院演講',
     desc:'全院演講僅安排於週一至週五。勾選協助演講的同仁，系統會直接寫入他們的班表，預設上午 7:30–12:00、下午 1:00–4:30。',
     days:()=>lectureDaysOfMonth(), am:"7'-12", pm:"1-4'",
-    noteLab:'演講名稱（選填，會顯示在同仁的提醒卡上）',
+    noteLab:'演講（同一天有多場時，請選擇你負責的那一場）',
     notePh:'例：全院演講－醫療品質與病人安全',
     empty:'本月沒有可安排的平日'
   }
@@ -2176,13 +2211,15 @@ function openAssignDialog(modeKey){
     </div>
 
     <div class="ashrs" id="_aHrs"></div>
-    <p class="hint" style="margin-top:8px">上方時段只會套用給<b>新勾選</b>的同仁，已排定的同仁維持原時段。</p>
+    <p class="hint" style="margin-top:8px">上方時段只會套用給<b>新勾選</b>的同仁，已排定的同仁維持原時段；跨兩場的同仁會合併上午與下午。</p>
     <label class="hint" style="display:flex;align-items:center;gap:8px;margin-top:6px;cursor:pointer">
-      <input type="checkbox" id="_aRe" style="width:16px;height:16px;flex:none;margin:0"> 連同已排定的同仁，一併改為上方時段</label>
+      <input type="checkbox" id="_aRe" style="width:16px;height:16px;flex:none;margin:0"> 連同本場已排定的同仁，一併改為上方時段</label>
 
     <div style="margin:12px 0 10px">
       <div class="aslab">${M.noteLab}</div>
-      <input class="cell" id="_aNote" style="cursor:text;width:100%" placeholder="${M.notePh}">
+      <select class="cell" id="_aAct" style="width:100%"></select>
+      <input class="cell" id="_aNote" style="display:none;margin-top:6px;cursor:text;width:100%" placeholder="${M.notePh}">
+      <p class="hint" style="margin-top:6px">每場活動分開記錄，這裡只會異動你選的這一場，不會影響同一天的其他活動。</p>
     </div>
 
     <div class="aslab" style="margin-bottom:4px">協助同仁　<span id="_aCnt"></span></div>
@@ -2227,57 +2264,88 @@ function openAssignDialog(modeKey){
     c.oninput = paintHrs;
   });
 
-  /* 開啟當下的狀態：on＝已排定且有出勤、gone＝曾安排但目前沒有出勤（休假或被改掉） */
-  let init = {}, autoNote = '';
+  /* 開啟當下的狀態（以選定的活動為準）：
+     on＝本場已排定且有出勤、gone＝本場曾安排但目前沒有出勤、others＝同日其他場、free＝有出勤但未歸屬任何活動 */
+  let init = {};
   const nameOf = id => (roster.find(p=>p.id===id)||{}).name || id;
   const boxesOf = () => [...mask.querySelectorAll('#_aList input')];
   /* 只取「使用者實際動過」的差異，其餘同仁一律不碰 */
   const planOf = ()=>{
-    const add = [], del = [], stay = [], drop = [];
+    const add = [], join = [], del = [], stay = [], drop = [];
     boxesOf().forEach(b=>{
       const v = init[b.value];
-      if(b.checked) (v.on ? stay : add).push(b.value);
+      if(b.checked) (v.on ? stay : (v.free ? join : add)).push(b.value);
       else if(v.on) del.push(b.value);
       else if(v.gone && !b.indeterminate) drop.push(b.value);
     });
-    return {add, del, stay, drop, retime: $$m('#_aRe').checked};
+    return {add, join, del, stay, drop, retime: $$m('#_aRe').checked};
   };
   const refreshSum = ()=>{
     const P = planOf(), nm = a => a.map(nameOf).join('、');
-    $$m('#_aCnt').innerHTML = `<b>已勾選 ${P.add.length + P.stay.length} 位</b>`;
+    $$m('#_aCnt').innerHTML = `<b>已勾選 ${P.add.length + P.join.length + P.stay.length} 位</b>`;
     const parts = [];
     if(P.add.length)  parts.push(`<b>新增</b>：${nm(P.add)}`);
-    if(P.del.length)  parts.push(`<b style="color:#B3261E">取消出勤</b>：${nm(P.del)}`);
-    if(P.drop.length) parts.push(`<b>移出安排紀錄</b>：${nm(P.drop)}`);
+    if(P.join.length) parts.push(`<b>納入本場（${P.retime ? '改為上方時段' : '維持原時段'}）</b>：${nm(P.join)}`);
+    if(P.del.length)  parts.push(`<b style="color:#B3261E">取消本場出勤</b>：${nm(P.del)}`);
+    if(P.drop.length) parts.push(`<b>移出本場紀錄</b>：${nm(P.drop)}`);
     if(P.stay.length) parts.push(P.retime ? `<b style="color:#B3261E">改為上方時段</b>：${nm(P.stay)}` : `維持原時段：${P.stay.length} 位`);
     $$m('#_aSum').innerHTML = parts.join('<br>');
   };
   $$m('#_aRe').onchange = refreshSum;
 
+  /* 當天可選的活動：已安排過的 ＋ 本月活動事項中該日的活動 */
+  const aSel = $$m('#_aAct'), aNew = $$m('#_aNote');
+  const actsOn = d => { const a = (data.assign || {})[d]; return a && a.kind === M.kind ? (a.acts || {}) : {}; };
+  const actName = () => (aSel.value === '__new' ? aNew.value : aSel.value === '' ? '' : (aSel.selectedOptions[0].dataset.name || '')).trim();
+  const paintActs = ()=>{
+    const d = +dSel.value, acts = actsOn(d), list = [];
+    Object.keys(acts).forEach(k => { const n = splitIds(acts[k].who).length; if(n) list.push({k, name: acts[k].name, n}); });
+    (data.events || []).forEach(e=>{
+      if(!eventDays(e).includes(d) || (M.kind === 'lecture' && !/演講/.test(e))) return;
+      const br = [...e.matchAll(/【([^】]+)】/g)].map(x => x[1].trim()).filter(Boolean);
+      (br.length ? br : [e.replace(/\d{1,2}\/\d{1,2}(\([^)]*\))?/g, '').trim()]).forEach(name=>{
+        if(name && !list.some(x => x.k === actKey(name))) list.push({k: actKey(name), name, n: 0});
+      });
+    });
+    const esc = v => String(v).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+    aSel.innerHTML = (list.length === 1 ? '' : `<option value="">— 請選擇活動 —</option>`)
+      + list.map(x => `<option value="${esc(x.k)}" data-name="${esc(x.name)}">${esc(x.name)}（${x.n ? `已排 ${x.n} 位` : '尚未安排'}）</option>`).join('')
+      + `<option value="__new">＋ 其他活動（自行輸入名稱）</option>`;
+    aSel.value = list.length === 1 ? list[0].k : (list.length ? '' : '__new');
+    aNew.value = '';
+    paint();
+  };
   const paint = ()=>{
-    const d = +dSel.value;
-    const a0 = (data.assign || {})[d], a = a0 && a0.kind === M.kind ? a0 : null;
-    const noteEl = $$m('#_aNote');
-    if(noteEl.value === autoNote) noteEl.value = (a && a.note) || '';   // 換日期時帶入該日名稱，自行輸入的不動
-    autoNote = (a && a.note) || '';
+    const d = +dSel.value, name = actName(), key = actKey(name), acts = actsOn(d);
+    aNew.style.display = aSel.value === '__new' ? 'block' : 'none';
     init = {};
+    if(!name){
+      $$m('#_aList').innerHTML = `<p class="hint" style="padding:10px">請先${aSel.value === '__new' ? '輸入活動名稱' : '選擇活動'}，再勾選協助同仁。</p>`;
+      refreshSum(); paintHrs(); return;
+    }
+    const act = acts[key];
     $$m('#_aList').innerHTML = roster.map(p=>{
       const c = ((data.shifts||{})[p.id]||{})[d] || {am:'',pm:''};
-      const inWho = !!(a && String(a.who||'').split(',').includes(p.id));
+      const inAct = !!(act && splitIds(act.who).includes(p.id));
+      const others = Object.keys(acts).filter(k => k !== key && splitIds(acts[k].who).includes(p.id)).map(k => acts[k].name);
       const work = hasWeekendWork(c);
-      const v = init[p.id] = {cur: Object.assign({}, c), on: work && (inWho || M.kind === 'weekend'), gone: inWho && !work};
+      const v = init[p.id] = {cur: Object.assign({}, c), on: work && inAct, gone: inAct && !work, others,
+        free: M.kind === 'weekend' && work && !inAct && !others.length};
       const now = (c.am || c.pm) ? `${label(c.am)||'—'}／${label(c.pm)||'—'}${hasEx(c) ? '／'+label(c.ex) : ''}` : '未填';
+      const tag = others.length ? `<br>已排：${others.join('、')}` : (v.free ? '<br>已排班，未歸屬活動' : '');
       return `<label class="ascell"><input type="checkbox" value="${p.id}"${v.on?' checked':''}>
-        <span class="nm">${p.name}</span><small${v.gone ? ' style="color:#B3261E" title="曾安排出勤，但目前班表沒有出勤"' : ''}>${v.gone?'⚠ ':''}${now}</small></label>`;
+        <span class="nm">${p.name}</span><small style="white-space:normal;text-align:right;flex:0 1 auto${v.gone ? ';color:#B3261E' : tag ? ';color:#7A4A00' : ''}"${v.gone ? ' title="曾安排出勤，但目前班表沒有出勤"' : ''}>${v.gone?'⚠ ':''}${now}${tag}</small></label>`;
     }).join('');
     boxesOf().forEach(b=>{ b.indeterminate = init[b.value].gone; b.onchange = refreshSum; });
     refreshSum(); paintHrs();
   };
-  paint();
-  dSel.onchange = paint;
+  paintActs();
+  dSel.onchange = paintActs;
+  aSel.onchange = ()=>{ paint(); if(aSel.value === '__new') aNew.focus(); };
+  aNew.onchange = paint;
 
   $$m('#_aAll').onclick = ()=>{
-    const boxes = [...mask.querySelectorAll('#_aList input')];
+    const boxes = boxesOf().filter(b => init[b.value].on || (!init[b.value].others.length && !init[b.value].free));   // 不含其他場與未歸屬的同仁
     const to = !boxes.every(b=>b.checked);
     boxes.forEach(b=>{ b.checked = to; b.dispatchEvent(new Event('change')); });
   };
@@ -2288,7 +2356,9 @@ function openAssignDialog(modeKey){
   $$m('#_aOK').onclick = async ()=>{
     const d  = +dSel.value;
     const am = valOf('_aAM'), pm = valOf('_aPM');
-    const P = planOf(), useTime = P.add.length > 0 || (P.retime && P.stay.length > 0);
+    const name = actName(), key = actKey(name);
+    if(!name) return toast('請先選擇或輸入活動名稱');
+    const P = planOf(), useTime = P.add.length > 0 || (P.retime && P.stay.length + P.join.length > 0);
     if(useTime){
     if(am === 'off' && pm === 'off') return toast('請至少設定一個時段');
     if(!am || !pm) return toast('「其他」欄位尚未填寫時段');
@@ -2300,8 +2370,7 @@ function openAssignDialog(modeKey){
       return;
     }
     }
-    const note = $$m('#_aNote').value.trim();
-    const m = month, touched = [...P.add, ...P.del, ...P.drop, ...(P.retime ? P.stay : [])];
+    const m = month, touched = [...P.add, ...P.join, ...P.del, ...P.drop, ...(P.retime ? P.stay : [])];
 
     // 視窗開啟期間資料可能已被他人更動：以最新資料為準，要更動的人若已不同就不寫入
     const fresh = await withBusy($$m('#_aOK'), '套用中…', ()=> readMonthSafe(m));
@@ -2314,41 +2383,64 @@ function openAssignDialog(modeKey){
       close(); await syncMonth();
       return alertBox('班表已被更新', `<p>${moved.map(nameOf).join('、')} 在 ${m}/${d} 的班別剛被其他人更動，為避免覆蓋，這次尚未套用。請重新開啟安排視窗確認。</p>`);
     }
+    const p0 = (fresh.assign || {})[d], prev = p0 && p0.kind === M.kind ? p0 : null;
+    const acts = prev ? prev.acts : {}, act = acts[key] || {who:'', t:{}};
+    const prevWho = splitIds(act.who), out = new Set([...P.del, ...P.drop]);
+    const who = [...new Set([...prevWho, ...P.stay, ...P.join, ...P.add])].filter(id => !out.has(id));
+    /* 此人同日其他場活動的時段（沒有則為 null） */
+    const otherOf = id => Object.keys(acts).filter(k => k !== key && splitIds(acts[k].who).includes(id))
+      .map(k => (acts[k].t || {})[id] || {am:'off', pm:'off'}).reduce((x, y) => x ? joinSlots(x, y) : y, null);
+
+    // 跨場的同仁：時段相撞就不寫入，請主責人調整
+    const setIds = [...P.add, ...(P.retime ? [...P.stay, ...P.join] : [])], next = {}, clash = [];
+    setIds.forEach(id=>{
+      const o = otherOf(id);
+      if(!o){ next[id] = {am, pm}; return; }
+      const base = hasWeekendWork(curOf(id)) ? (P.add.includes(id) ? curOf(id) : o) : {am:'off', pm:'off'};
+      if(slotClash(base, {am, pm})) clash.push(id); else next[id] = joinSlots(base, {am, pm});
+    });
+    if(clash.length){
+      await alertBox('⚠️ 與同一天的其他活動時段衝突',
+        `<p>下列同仁當天已排在其他活動，與這次設定的 ${timeText(am)}／${timeText(pm)} 重疊或合計超過 8 小時：</p>
+         <ul style="margin:12px 0 0 18px">${clash.map(id => `<li style="margin-bottom:6px"><b>${nameOf(id)}</b>　目前 ${dayText(curOf(id))}<br><span class="hint">${Object.keys(acts).filter(k => k !== key && splitIds(acts[k].who).includes(id)).map(k => `${acts[k].name}（${acts[k].by}）`).join('、')}</span></li>`).join('')}</ul>
+         <p style="margin-top:10px">尚未寫入任何異動。請取消勾選這些同仁，或調整時段後再套用。</p>`,
+        [{key:'ok', text:'返回調整', filled:true}]);
+      return;
+    }
     close();
 
-    const p0 = (fresh.assign || {})[d], prev = p0 && p0.kind === M.kind ? p0 : null;
-    const prevWho = prev ? String(prev.who||'').split(',').filter(Boolean) : [];
-    const out = new Set([...P.del, ...P.drop]);
-    const who = [...new Set([...prevWho, ...P.stay, ...P.add])].filter(id => !out.has(id));
     const shifts = {}, t = {};
     const put = (id, v) => {
       const cur = curOf(id);
       if(cur.am === v.am && cur.pm === v.pm) return false;
-      shifts[id] = {[d]: v}; return true;
+      shifts[id] = {[d]: {am: v.am, pm: v.pm}}; return true;
     };
-    // 每個人的時段分開記錄：原有的人維持原安排時段，不受這次設定影響
+    // 每個人的時段分開記錄：原有的人維持原時段，不受這次設定影響
     who.forEach(id=>{
-      const old = assignedIn(prev ? fresh : null, id, d), c = curOf(id);
-      if(hasWeekendWork(c) && (M.kind === 'weekend' || !old)) t[id] = {am: c.am || '', pm: c.pm || ''};   // 假日以實際出勤為準
-      else if(old) t[id] = {am: old.am || '', pm: old.pm || ''};
+      const old = (act.t || {})[id], c = curOf(id);
+      if(hasWeekendWork(c) && !otherOf(id) && (M.kind === 'weekend' || !old)) t[id] = {am: c.am || 'off', pm: c.pm || 'off'};   // 假日以實際出勤為準
+      else t[id] = Object.assign({am:'off', pm:'off'}, old);
     });
     let re = 0;
-    P.add.forEach(id=>{ put(id, {am, pm}); t[id] = {am, pm}; });
-    if(P.retime) P.stay.forEach(id=>{ if(put(id, {am, pm})) re++; t[id] = {am, pm}; });
-    P.del.forEach(id=>{                                       // 取消勾選 → 還原為該日預設班
-      shifts[id] = {[d]: Object.assign(defaultOf(m, d), hasEx(curOf(id)) ? {ex:''} : {})};
+    setIds.forEach(id=>{ const ch = put(id, next[id]); if(ch && !P.add.includes(id)) re++; t[id] = {am, pm}; });
+    P.del.forEach(id=>{                                       // 取消勾選 → 仍有其他場則保留該場時段，否則還原為預設班
+      const o = otherOf(id);
+      if(o) put(id, o);
+      else shifts[id] = {[d]: Object.assign(defaultOf(m, d), hasEx(curOf(id)) ? {ex:''} : {})};
     });
-    const add = P.add.length, del = P.del.length;
-    const whoSame = prev && who.length === prevWho.length && who.every(id => prevWho.includes(id));
-    if(!add && !del && !re && whoSame && note === (prev.note || '')) return toast('沒有異動');
-    if(!prev && !who.length && !del) return toast('沒有異動');
+    const add = P.add.length + P.join.length, del = P.del.length;
+    if(!add && !del && !re && who.length === prevWho.length) return toast('沒有異動');
 
-    const main = useTime || !prev ? (useTime ? {am, pm} : (t[who[0]] || {am, pm})) : {am: prev.am, pm: prev.pm};
-    const bys = prev ? String(prev.by||'').split('、').filter(Boolean) : [];
+    const bys = String(act.by||'').split('、').filter(Boolean);
     if(!bys.includes(meName)) bys.push(meName);
-    const rec = {kind: M.kind, by: bys.join('、'), note, at: stamp(), who: who.join(','), t,
-      am: main.am, pm: main.pm, hrs: Math.round(dutyHours(main)*10)/10};
-    const patch = {assign: {[d]: rec}};
+    // 只送出本場活動；舊格式的當日紀錄一併轉存，避免遺失原本那一場
+    const mineAct = {name: act.name || name, by: bys.join('、'), at: stamp(), who: who.join(','), t};
+    const send = Object.assign({}, prev && prev.legacy ? acts : {}, {[key]: mineAct});
+    const sum = {assign: {[d]: {kind: M.kind, acts: Object.assign({}, acts, send)}}};
+    normAssign(sum);
+    const all = sum.assign[d], first = all.t[who[0]] || {am, pm};
+    const patch = {assign: {[d]: {kind: M.kind, at: stamp(), acts: send, who: all.who, t: all.t, note: all.note || '', by: all.by || '',
+      am: first.am, pm: first.pm, hrs: Math.round(dutyHours(first)*10)/10}}};
     if(Object.keys(shifts).length) patch.shifts = shifts;
     setSaving(true);
     let ok = false;
@@ -2357,8 +2449,8 @@ function openAssignDialog(modeKey){
     data = Object.assign(blankMonth(), fresh);               // 先換成剛讀到的最新資料，再併入這次的異動
     mergeInto(data, patch); settleMonth(m);
     renderMonth();
-    const need = (add || re) && isWknd(month,d) && dutyHours({am,pm}) >= FULL_DAY_HOURS - 0.001;
-    toast(`✅ ${month}/${d} ${M.kind==='lecture'?'演講協助':'假日出勤'}：新增 ${add} 位${re ? `、改時段 ${re} 位` : ''}，其餘維持不變`
+    const need = useTime && isWknd(month,d) && dutyHours({am,pm}) >= FULL_DAY_HOURS - 0.001;
+    toast(`✅ ${month}/${d} 【${mineAct.name}】：新增 ${add} 位${re ? `、改時段 ${re} 位` : ''}，其餘維持不變`
       + (need ? '（需挪移補休）' : '') + (del ? `；取消 ${del} 位` : ''));
   };
 }
@@ -2420,8 +2512,8 @@ const OT_CHOICES = ['補休', '加班費'];
 /* 某人某日是否需選擇；需要時回傳 {d, hrs, choice, r} */
 function otInfo(pid, d){
   if(!pid) return null;
-  const r = (data.assign || {})[d];
-  if(!r || r.kind !== 'weekend' || !String(r.who || '').split(',').includes(pid)) return null;
+  const r = assignedIn(data, pid, d);
+  if(!r || r.kind !== 'weekend') return null;
   const c = ((data.shifts || {})[pid] || {})[d];
   const hrs = dutyHours(c);
   if(hrs <= 0 || hrs >= FULL_DAY_HOURS - 0.001) return null;      // 沒上班或滿八小時（走挪移補休）不需選
@@ -2543,8 +2635,8 @@ function renderLecAudit(){
   const a = data.assign || {};
   const days = Object.keys(a).filter(k => a[k] && a[k].kind === 'lecture').map(Number).sort((x,y)=>x-y);
   if(!days.length){ box.innerHTML = `<div class="card-title">🎤 本月全院演講協助</div><p class="hint">本月尚未安排全院演講協助人員。</p>`; return; }
-  const rows = days.map(d=>{
-    const r = a[d];
+  const acts = days.flatMap(d => Object.values(a[d].acts || {}).filter(x => splitIds(x.who).length).map(r => ({d, r})));
+  const rows = acts.map(({d, r})=>{
     const who = String(r.who||'').split(',').filter(Boolean).map(id=>{
       const p = roster.find(x=>x.id===id); if(!p) return '';
       const c = ((data.shifts||{})[id]||{})[d] || {am:'',pm:''};
@@ -2552,7 +2644,7 @@ function renderLecAudit(){
       return `<span class="${bad?'badge-no':'badge-ok'}" style="margin:2px 4px 2px 0;display:inline-block">${p.name}${bad?'（已排休）':''}</span>`;
     }).join('');
     return `<tr><td style="white-space:nowrap"><b>${month}/${d}</b><br><span class="hint">週${WD[wdOf(month,d)]}</span></td>
-      <td>${r.note || '（未填演講名稱）'}<br><span class="hint">上午 ${timeText(r.am)}　下午 ${timeText(r.pm)}　由 ${r.by} 安排</span></td>
+      <td>${r.name || '（未填演講名稱）'}<br><span class="hint">${[...new Set(splitIds(r.who).map(id => { const v = (r.t||{})[id] || {}; return `上午 ${timeText(v.am)}　下午 ${timeText(v.pm)}`; }))].join('<br>')}<br>由 ${r.by} 安排</span></td>
       <td>${who || '<span class="hint">未指派</span>'}</td></tr>`;
   }).join('');
   box.innerHTML = `<div class="card-title">🎤 本月全院演講協助</div>
